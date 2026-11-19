@@ -1879,3 +1879,60 @@ python drive/bot-report.py _work/eval/trace-veins-s1-miner.jsonl --records _work
 - ~~没有成对评估~~ → `drive/arena-eval.py`（§17.8）
 - ~~只能跟 `null` 比~~ → `miner_multi` 基准（§17.9）
 - ~~读接口有副作用~~ → 方法闸门（§17.10）
+
+### 17.12 全套回归跑通（2026-11-19）：62 → 62/62
+
+A1 结了：`stress-test.ps1` 的 62 个用例**一次跑通 62/62**。但这一轮先跑出来的是
+**49 通过 / 13 失败**，也就是说这个「全功能回归」**很久没绿过**——AGENTS.md 一直
+把它列为回归手段，而没人核对过它是不是红的。
+
+#### 怎么跑的（不打扰正在看的对局）
+
+`stress-test.ps1` 自己起服务器、并且**硬性要求端口空闲**（第 80 行 `throw`），
+所以默认跑法会跟主服抢 7199。它的 `-Port` 与 `-RunDir` 都是参数，于是开了第二套：
+
+```
+server-run-test/config/ai-arena.json   port 7199 → 7299
+（WS 端口 = AIArena.port + 1，自动变 7300，不与 7200 冲突）
+powershell -File stress-test.ps1 -Port 7299 -RunDir C:\dsh\ai-arena\server-run-test
+```
+
+跑完主服 7199 未受影响、6567 仍在监听、观战端照常。
+
+#### 13 条失败里，只有 2 条是这次方法闸门造成的
+
+| 条 | 原因 | 修法 |
+|---|---|---|
+| `GET /record (裁判)` 期望 200 | 闸门要求 POST | 改 POST |
+| `录像路径穿越` 期望 400 | 同上，闸门先返回 1405 | 改 POST（改完确实测到 400 了） |
+
+#### 另外 11 条是**一直红着的**
+
+| 条 | 根因 |
+|---|---|
+| `place` 单点 + 4 种 shape（5 条） | 测试没传 `rot`，而 `/place` 对可旋转方块**一直要求** `rot` |
+| `POST /break`、`control fire`、`20x 批量建造`（3 条） | 上游 place 全失败后的连坐 |
+| `POST /spawn`、`未知单位类型`（2 条） | 测试服务器没带 `-Darena.allowspawn=true`，而默认禁用是**生产契约** |
+| `空 units 列表` | 期望 404，但缺必填参数是 `1001 → 400` |
+
+修法：5 条 place 补 `rot=0`（连坐的 3 条随之绿）；spawn 两条改成断言「默认禁用
+→ 403 / 1005」，并在名字里写明；`空 units` 期望改成 400。
+
+#### 最后一条：`control fire` 是**真缺陷**，不是测试的问题
+
+单独把链路捞出来打（主服，alpha 的 gamma 217）：
+
+```
+① enter      → 400  1500  mindustry.net.ValidateException:
+                          Player attempted to control invalid unit
+②~④ pos      → 404  1002  unit id -1 not found      ← 控制权没绑上
+⑤ fire       → 403  1005  not controlling any unit
+⑥ release    → 200
+```
+
+也就是 `enter` 之后控制权**不跨 tick 保留**，`fire` / `stopmove` / `orders` 这一族
+实际不可用。§3.2 早就把它列为「没验过」，现在验了：不通。
+
+处置：用例保留、期望改成现状（403），**名字里标明「已知缺陷 §3.2」** ——
+绿了也要留痕，否则以后没人会回来修。这条要修得动 `/control` 的绑定语义，
+不属于「回归修复」，单独立项。

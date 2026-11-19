@@ -77,7 +77,7 @@ $mj = 'C:\dsh\Mindustry-src\server\build\libs\server-release.jar'
 | **离线断言套件**（100 项：JSON 转义 / 响应信封 / 审计判定 / 状态码映射 / 端点数量 / 错误码集合 / `shape` 取值 / jar 条目 / 文档里写死的数字 / **WS 频道三处同源** / **换图清空跨局存储** / **策略包能 import** / **arena-eval 钉住种子** / **改世界的 action 只收 POST** / 死参数扫描 / `StallWatch` 快照同源） | `python drive/offline-checks.py`（`--src` 可跳过 JVM） | 不要 |
 | **`skill/` 边界检查**（参赛者可见包有没有泄漏游戏内情） | `python drive/check-boundary.py`（先 `--selftest`） | 不要 |
 | **文档按需检索**（取某一节，而不是整份读） | `python drive/docs-index.py --grep/-read` | 不要 |
-| 全功能回归 | `.\stress-test.ps1`（62 用例，自起服务器） | 要 |
+| 全功能回归 | `.\stress-test.ps1`（62 用例，自起服务器）。**它会占 7199** —— 要边看观战边跑就换一套：`-Port 7299 -RunDir server-run-test`（见 [TODO](docs/TODO.md) §17.12） | 要 |
 | 接口行为实测 | `python start.py play` 后跑 `drive/verify-*.py` | 要 |
 
 **行尾**：`.gitattributes` 声明 `* text=auto eol=lf`（`*.ps1` 除外，见铁律 7）。
