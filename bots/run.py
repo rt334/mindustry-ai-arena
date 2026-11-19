@@ -178,8 +178,15 @@ def http_get(host, port, agent, token, path, timeout=20):
 def load_map_around(world, host, port, agent, token, cx, cy, size=64):
     """拉核心周围一片地形，最多 4096 格（`/map` 的单次上限）。
 
-    地形是静态的，拉一次就够；但**必须有** —— 没有地块信息时选址只能靠
-    `/place` 失败来试，那正是 `skill/SKILL.md` 禁止的用法（实测踩到过一次 409）。
+    地形（`floor` / `drop` / `overlay`）是静态的，但 **`visible` 不是** ——
+    刚换图的那几帧里，迷雾位图还没把新核心的视野圈算满，于是同一次
+    `/map` 请求落在不同 tick 上会返回**不同数量的可见格**。
+    实测后果：同一个策略在同一张图上选出三种不同的矿（copper / sand / coal），
+    因为它们「当时可见」的候选集不一样 —— 这不是策略不稳定，是**感知面**不稳定。
+
+    所以这里返回的不只是格数：调用方要比对两次拉取的**可见格数量**，
+    一直拉到连续两次一样，才把 `tiles_settled` 置真，策略再开始决策。
+    真人玩家看到的是画好了的屏幕，不是画到一半的雾。
     """
     x0 = max(0, cx - size // 2)
     y0 = max(0, cy - size // 2)
@@ -189,7 +196,7 @@ def load_map_around(world, host, port, agent, token, cx, cy, size=64):
     data = r.get("data") or {}
     tiles = data.get("tiles") or []
     world.set_tiles(tiles)
-    return len(tiles)
+    return sum(1 for t in tiles if t.get("visible"))
 
 
 def main() -> int:
@@ -206,6 +213,8 @@ def main() -> int:
     ap.add_argument("--max-cmds", type=int, default=20,
                     help="每秒最多发多少条命令（服务端每条命令新建一个线程）")
     ap.add_argument("--seconds", type=float, default=0.0, help="0 = 一直跑")
+    ap.add_argument("--start-timeout", type=float, default=30.0,
+                    help="等世界就绪的上限（秒）；超时退出码 2")
     ap.add_argument("--dry-run", action="store_true", help="只决策，不发命令")
     ap.add_argument("--trace", default=None,
                     help="轨迹文件；默认 _work/bot-trace-<agent>.jsonl")
@@ -234,10 +243,22 @@ def main() -> int:
         poller.start()
     link.start()
 
-    # 等世界就绪（采样，不是干等）
+    # 等世界就绪（采样，不是干等）。
+    #
+    # **必须有时限。** 这一段在 `--seconds` 的 deadline 之前，不加界的话
+    # `--seconds` 管不到它 —— 实测踩过：一次对照实验里某一个 bot 的服务端
+    # 当时没起来，世界永远不 ready，它就在这里挂了 **12 小时**，
+    # 整组实验卡在第二轮，看起来像「脚本没反应」。
+    started = time.monotonic()
+    wait_until = started + args.start_timeout
     while not world.ready():
-        if link.last_frame_at == 0 and link.reconnects > 0 and link.frames == 0:
-            pass
+        if time.monotonic() > wait_until:
+            print(f"[bot] 等世界就绪超时（{args.start_timeout:g}s）"
+                  f"——收帧 {link.frames}、重连 {link.reconnects} 次。"
+                  f"查：服务器在跑吗？token 对吗？")
+            rec.close()
+            link.stop()
+            return 2
         time.sleep(0.1)
 
     print(f"[bot] 世界就绪 tick={world.tick} team={world.team} "
@@ -246,29 +267,52 @@ def main() -> int:
     mem = {}                      # 跨决策、跨热加载都保留
     sent: dict[int, dict] = {}    # 命令 id → 动作，等 ack 回来对账
     send_times: list[float] = []  # 最近一秒的发令时间戳，做限流
-    started = time.monotonic()
-    deadline = started + args.seconds if args.seconds > 0 else None
+    # `--seconds` 是「世界就绪之后跑多久」，不含启动等待 ——
+    # 实验要的是固定长度的观察窗，不是固定长度的进程寿命。
+    deadline = (time.monotonic() + args.seconds) if args.seconds > 0 else None
     period = 1.0 / max(0.1, args.decide_hz)
     next_tick_at = time.monotonic()
     nb_decisions = nb_actions = nb_errors = nb_reloads = 0
     last_note = None
+    tiles_seen = {"visible": -1, "stable": 0, "loads": 0}
 
     try:
         while True:
             if deadline is not None and time.monotonic() >= deadline:
                 break
 
-            # ⓪ 地形缓存：核心一出现就拉一次（拉一次够，地形是静态的）
-            if not world.tiles_loaded:
+            # ⓪ 地形 / 视野快照：拉到「连续两次可见格数一样」为止
+            #
+            # 为什么不是拉一次：`/map` 的 `visible` 取决于迷雾位图，而刚换图的
+            # 头几帧还没算满新核心的视野圈。同一张图、同一个策略，落在不同 tick
+            # 上就会看到不同大小的视野 → 选出不同的矿 → 完全不同的一条产线。
+            # 实测三次「同一条件」跑出 copper / sand / coal 三种目标，
+            # 产量 0.28~0.4/s 不等 —— 那不是引擎噪声，是感知面自己没稳定。
+            if not world.tiles_settled:
                 cores = world.cores()
                 if cores:
                     try:
                         n = load_map_around(world, args.host, args.http_port,
                                             args.agent, link.token,
                                             cores[0]["x"], cores[0]["y"])
-                        print(f"[bot] 地形已缓存 {n} 格（核心周围 64×64）")
+                        if tiles_seen.get("visible") == n:
+                            tiles_seen["stable"] += 1
+                        else:
+                            tiles_seen["stable"] = 0
+                        tiles_seen["visible"] = n
+                        tiles_seen["loads"] += 1
+                        if tiles_seen["stable"] >= 1:
+                            world.mark_tiles_settled()
+                            print(f"[bot] 视野已稳定：{n} 个可见格"
+                                  f"（拉了 {tiles_seen['loads']} 次）")
+                        elif tiles_seen["loads"] >= 6:
+                            world.mark_tiles_settled()
+                            print(f"[bot] 视野一直在变（{n} 格 / "
+                                  f"{tiles_seen['loads']} 次），先按当前快照决策")
+                        time.sleep(0.35)
                     except Exception as e:
                         print(f"[bot] 地形拉取失败（下拍再试）: {e}")
+                        time.sleep(0.5)
 
             # ① 热加载
             if loader.poll():

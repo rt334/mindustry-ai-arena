@@ -5,12 +5,22 @@
 ## 一条命令
 
 ```bash
-python -m bots.run --agent beta            # 用 bots/strategy/demo.py
-python -m bots.run --agent beta --dry-run  # 只决策，不发命令
+python -m bots.run --agent beta                      # 默认策略 demo
+python -m bots.run --agent beta --strategy miner     # 会真产出的最小产线
+python -m bots.run --agent beta --dry-run            # 只决策，不发命令（对照实验用）
 ```
 
+| 策略 | 干什么 |
+|---|---|
+| `demo` | 只证明「下单 → 建成 → 方向对」这一圈通。**不产出任何东西** |
+| `miner` | 从 `world` 快照自己找矿 → 建钻机 → 贴核心就用、不贴就铺传送带。真的往核心里送货 |
+
 `--decide-hz`（默认 5）、`--sense-hz`（默认 20）、`--max-cmds`（默认 20/秒）、
-`--seconds`（0 = 一直跑）。轨迹写到 `_work/bot-trace-<agent>.jsonl`。
+`--seconds`（世界就绪之后跑多久，0 = 一直跑）、`--start-timeout`（等世界就绪的上限，
+默认 30 秒，超时退出码 2）。轨迹写到 `_work/bot-trace-<agent>.jsonl`。
+
+> `--start-timeout` 不是装饰：服务端没起的时候，没有它 `--seconds` 管不到启动等待
+> —— 实测有一个 bot 就在那一段挂了 12 小时。
 
 ## 三层各管什么
 

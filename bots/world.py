@@ -59,6 +59,7 @@ class World:
             # （`skill/SKILL.md` 明令禁止这么干，实测也确实踩到了）。
             self.tiles: dict[tuple[int, int], dict] = {}
             self.tiles_loaded = False
+            self.tiles_settled = False
 
             # 轮询来的两样（不是推送）
             self.rates_core: dict[str, float] = {}
@@ -131,11 +132,31 @@ class World:
                 self.tiles[(t.get("x"), t.get("y"))] = t
             self.tiles_loaded = True
 
+    def mark_tiles_settled(self):
+        """地形/视野快照稳定了（`run.py` 拉到连续两次可见格数一样时置真）。
+
+        **`tiles_loaded` 与 `tiles_settled` 不是一回事**：前者只是「拉到过一次」，
+        而刚换图那几帧的迷雾位图还没算满视野圈，这时候的快照是**残缺的**。
+        要按地形选址的策略应当等 `tiles_settled`，否则同一张图会选出不同的目标。
+        """
+        with self._lock:
+            self.tiles_settled = True
+
     # ---------------------------------------------------------------- 查询
 
     def tile(self, x, y):
         with self._lock:
             return self.tiles.get((x, y))
+
+    def all_tiles(self):
+        """地形缓存的副本，`[( (x,y), tile ), ...]`。
+
+        要遍历地形就用它 —— 直接 `for k, v in world.tiles.items()` 会与推送
+        线程的写入撞上（`RuntimeError: dictionary changed size during iteration`），
+        而且那种错是偶发的，跑十局才炸一次。
+        """
+        with self._lock:
+            return list(self.tiles.items())
 
     def buildable(self, x, y):
         """这一格能不能下建造单。
