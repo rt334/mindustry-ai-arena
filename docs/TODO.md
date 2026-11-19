@@ -1800,3 +1800,31 @@ python drive/bot-report.py _work/eval/trace-veins-s1-miner.jsonl --records _work
 4. **种子 2、4 的 `miner_multi` 只有 3 座建筑。** 贪心放置在那几张图上能用的占地少，这是当前算法的上限，不是噪声。
 
 `miner_multi` 作为当前的基准参照点。之后改动策略时，用 `drive/arena-eval.py --contenders miner_multi,<新版本>` 做成对比较，并以毛产出为准。
+
+### 17.10 读接口有副作用（2026-11-19 修）
+
+起因很小：查一次 `GET /v1/referee/host` 想看看端口开没开，结果**真的把端口开了**，
+而 `openServer()` 会清空 `Groups.player` —— 场上 4 个 AI 影子玩家被清掉，重建后
+单位从 4 变 1。查一下状态，动了世界。
+
+顺着查下去，根因不是 `/host` 一个特例：**整个 `route()` 根本不看 HTTP 方法**。
+`GET /v1/alpha/place?...` 一样建方块、`GET /v1/referee/setup?map=...` 一样换图。
+
+**为什么这不是「小事」**：调用方永远无法从「我发的是 GET」推断出「我没动世界」；
+审计日志按「谁调了什么」记，看不出这次本该是只读。对 AI 更实际的是 ——
+一次重试、一次探测、在浏览器地址栏里点回车，就能在对局里留下一个方块。
+
+修法：`MUTATING_ACTIONS` 表 + `route()` 闸门（405 / 1405），`/host` 按方法分流。
+`observe` 与 `host` 刻意排除（前者只切摄像机，后者自己分流）。
+
+**连带暴露的四处在靠这个 bug 工作**（都已改成显式 POST）：
+`start-arena.ps1` / `live-match.ps1` / `diagnose.ps1` / `stress-test.ps1`。
+其中 `stress-test.ps1` 有一条「非 admin 调 setup 期望 403」，它是用 GET 打的 ——
+如果不改，闸门会先返回 405，那条用例就从「验权限」变成「验方法」，测试通过而语义错。
+**这就是「一次性修好」和「只修被投诉那一处」的差别。**
+
+**遗留疑问（未查）**：观战端连上后，服务端 `/diag` 的 `players` 里报
+`view: 2`（team crux），而客户端自己日志写 `team=derelict fog=false`。
+同时 `teamBatchSends=0`、`fullViewSends` 在涨 —— 按后者看它确实走全景那条路，
+但两者口径对不上。TODO：确认观察者的 `view` 到底该是 -1 还是实际队伍，
+以及客户端渲染到的建筑数（`builds=4`）与服务端 `worldBuilds=2` 为何不一致。
