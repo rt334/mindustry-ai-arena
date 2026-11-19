@@ -51,7 +51,7 @@ drive/                    开发期脚本（不是产品的一部分）
 ```powershell
 $jc  = 'C:\dsh\zulu17\...\bin\javac.exe'
 $jar = 'C:\dsh\zulu17\...\bin\jar.exe'
-$mj  = 'C:\dsh\Mindustry-src\desktop\build\libs\Mindustry.jar'
+$mj  = 'C:\dsh\Mindustry-src\server\build\libs\server-release.jar'
 $r   = 'C:\dsh\ai-arena'
 
 $src = @(Get-ChildItem "$r\mod\src\aiarena\*.java" | ForEach-Object { $_.FullName })
@@ -61,6 +61,26 @@ $out = "$r\mod\ai-arena.jar"
 & $jar cf $out -C "$r\mod" mod.hjson -C "$r\mod\classes" .
 Copy-Item $out "$r\server-run\config\mods\ai-arena.jar" -Force
 ```
+
+**`-cp` 用哪个 jar 是有讲究的**（2026-11-12 踩过）：`Mindustry-src` 是外部
+checkout，`desktop/build/libs/Mindustry.jar` 在有人重新拉取/清理之后会整棵消失
+—— 那时 javac 报的是「找不到符号 `spectator`」，看起来像代码坏了，其实是拿
+了一个**没有这个 fork 补丁的引擎 jar**（`C:\dsh\_dl\mindustry-v160.5\Mindustry.jar`
+就是原版，`Player` 上没有 `spectator`）。
+
+可用的引擎 jar 按优先级：
+
+| 路径 | 说明 |
+|---|---|
+| `Mindustry-src\server\build\libs\server-release.jar` | **推荐**，19 MB 胖包，含 `arc`，也是实际起服务器用的那个 |
+| `Mindustry-src\core\build\libs\core-release.jar` | 瘦包，只含 `mindustry.*` |
+| `Mindustry-src\desktop\build\libs\Mindustry.jar` | 旧的客户端胖包，不重建就没有 |
+| `C:\dsh\_dl\mindustry-v160.5\Mindustry.jar` | **原版，缺 fork 补丁，不要用它编 mod** |
+
+缺了就用 `cd C:\dsh\Mindustry-src && .\gradlew.bat server:dist --offline`
+（实测可用，约 1 分钟出 `server-release.jar`）。`drive/offline-checks.py`
+会按同一优先级自己找，找不到才 SKIP —— 所以「断言从 95 项掉到 20 项」
+这个症状，第一嫌疑永远是引擎 jar 不见了，不是断言丢了。
 
 **`jar` 的条目数固定是 50**（46 个 `.class` + 1 个 `mod.hjson` + `META-INF/MANIFEST.MF` + 2 个目录项
 `META-INF/`、`aiarena/`）。数目变了说明有文件增删，值得看一眼是不是意外。

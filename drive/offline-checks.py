@@ -41,7 +41,19 @@ for _stream in (sys.stdout, sys.stderr):
 
 JAVAC = Path(r"C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\javac.exe")
 JAVA = Path(r"C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\java.exe")
-MIND_JAR = Path(r"C:\dsh\Mindustry-src\desktop\build\libs\Mindustry.jar")
+# 引擎 jar 的路径**不稳定** —— `Mindustry-src` 是外部 checkout，随时可能被
+# 重新拉取/清理，`desktop/build/libs/` 会整棵消失（2026-11-12 实测：本套件
+# 因此从 95 项掉到 20 项，`Java 断言` 变 SKIP，看上去像「断言少了」而不是
+# 「找不到 jar」）。所以按候选顺序找第一个存在的，而不是写死一条路径。
+MIND_JAR_CANDIDATES = [
+    Path(r"C:\dsh\Mindustry-src\desktop\build\libs\Mindustry.jar"),
+    Path(r"C:\dsh\Mindustry-src\server\build\libs\server-release.jar"),
+    Path(r"C:\dsh\Mindustry-src\core\build\libs\core-release.jar"),
+    Path(r"C:\dsh\_dl\mindustry-v160.5\Mindustry.jar"),
+    Path(r"C:\dsh\Mindustry-desktop.jar"),
+]
+MIND_JAR = next((p for p in MIND_JAR_CANDIDATES if p.exists()),
+                MIND_JAR_CANDIDATES[0])
 MOD_CLASSES = ROOT / "mod" / "classes"
 MOD_JAR = ROOT / "mod" / "ai-arena.jar"
 CHECK_SRC = ROOT / "drive" / "checks" / "OfflineChecks.java"
@@ -249,6 +261,83 @@ def source_checks() -> None:
             rec("WS 频道集合", "SKIP", "没找到 CHANNELS 定义（改写法了？）")
     else:
         rec("WS 频道集合", "SKIP", "WsServer.java 不存在")
+
+    # --- 换图必须清空所有「跨局」静态存储（TODO §14.2 新增）---
+    # 2026-11-12：`/referee/setup` 里漏了 `RateTracker.clear()`。实测换图后
+    # `/rates` 的窗口整段落在**旧局**上（fromTick=28289..35484 而当前 tick 才
+    # 4578），返回的是上一局的核心库存。同类的坑还埋着三处：`EventLog.clear()`、
+    # `VisionTracker.clear()`、`Commander.clearMoveOrders()` 都是**定义了却从没
+    # 被调用过**的死代码 —— 注释写着「换图时清空」，实际没人清。
+    #
+    # 这类缺陷没有任何运行时信号：不报错、不告警，只是安静地给出上一局的答案。
+    # 所以判据做成结构性的：mod 里每个 `public static void clear*()` 都必须在
+    # `handleSetup` 里被**带类名**调用一次。例外要写清理由 —— 否则「为什么这个
+    # 不用清」下次又得靠人想一遍。
+    NOT_PER_MATCH = {
+        "clearObserver": "按玩家清（观战者退出），不是按局",
+        "clearTeam": "按队伍清（单队情报），不是按局",
+    }
+    setup_at = http.find("private static void handleSetup(")
+    if setup_at < 0:
+        rec("换图清空跨局存储", "SKIP", "没找到 handleSetup")
+    else:
+        nxt = http.find("\n    private static ", setup_at + 10)
+        setup_body = http[setup_at: nxt if nxt > 0 else len(http)]
+        defined = []        # [(类名, 方法名)]
+        for jf in sorted((ROOT / "mod" / "src" / "aiarena").glob("*.java")):
+            for m in re.finditer(r"public static void (clear\w*)\s*\(",
+                                 jf.read_text(encoding="utf-8")):
+                defined.append((jf.stem, m.group(1)))
+        missing = []
+        for cls, meth in sorted(defined):
+            if meth in NOT_PER_MATCH:
+                continue
+            if f"{cls}.{meth}(" not in setup_body:
+                missing.append(f"{cls}.{meth}")
+        # 先把规则证明成「能命中」再谈违规 0：定义里必须真的扫到了东西
+        if len(defined) < 4:
+            rec("换图清空跨局存储", "SKIP",
+                f"只扫到 {sorted(defined)} —— 正则失配的话这条断言就是假绿")
+        else:
+            ok(f"换图清空全部跨局静态存储（扫到 {len(defined)} 个 clear*）",
+               not missing,
+               f"handleSetup 里没调用: {missing}")
+
+    # --- 策略包能不能 import ---
+    # `bots/strategy/*.py` 是「LLM 局内改 bot」的入口：改坏一个缩进，bot 起不来，
+    # 而症状是 `bots.run` 抛 ModuleNotFoundError/IndentationError —— 看起来像
+    # 运行时坏了。这里在**不起游戏**的前提下把它们各自 import 一遍。
+    strat_dir = ROOT / "bots" / "strategy"
+    if strat_dir.is_dir():
+        mods = sorted(p.stem for p in strat_dir.glob("*.py")
+                      if p.stem not in ("__init__", "base"))
+        bad = []
+        for m in mods:
+            r = subprocess.run([sys.executable, "-X", "utf8", "-c",
+                                f"import bots.strategy.{m}"],
+                               cwd=str(ROOT), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+            if r.returncode != 0:
+                last = (r.stderr or "").strip().splitlines()
+                bad.append(f"{m}: {last[-1] if last else '?'}")
+        if not mods:
+            rec("bots/strategy 能 import", "SKIP", "一个策略都没有（目录空了？）")
+        else:
+            ok(f"bots/strategy 能 import（{len(mods)} 个）", not bad,
+               " | ".join(bad))
+
+    # --- 成对评估工具必须钉种子 ---
+    # `drive/arena-eval.py` 的全部意义建立在「同种子可比」上。`/referee/setup`
+    # 不带 `seed=` 的话，官方 PvP 图每次重铺矿与墙，评估就退化成「跑 N 个不同局面
+    # 取平均」。这条断言防的就是有人把它改回去。
+    ev = ROOT / "drive" / "arena-eval.py"
+    if not ev.exists():
+        rec("arena-eval 钉住种子", "SKIP", "drive/arena-eval.py 不存在")
+    else:
+        txt = ev.read_text(encoding="utf-8")
+        m = re.search(r'setup\?map=\{[^}]*\}(?:&seed=\{?[A-Za-z_]+)?', txt)
+        ok("arena-eval 的 setup 调用带 seed=", bool(m and "seed=" in m.group(0)),
+           f"实际: {m.group(0) if m else '找不到 setup 调用'}")
 
     # --- 死参数扫描（TODO §十一）：读进来但从未使用的请求参数 ---
     # 这类参数不报错、不告警、返回值也正常，只在语义上骗人 —— 只能靠扫。

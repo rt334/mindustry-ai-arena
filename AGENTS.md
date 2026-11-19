@@ -23,6 +23,7 @@
 | 全部文档的索引 | [`docs/README.md`](docs/README.md) |
 | **按需取某一节**（别整份读） | `python drive/docs-index.py --grep <关键词>` → 再 `--read "文件.md#节标题"` |
 | **审计某个参赛 AI 想了什么 / 调了什么 / 碰了哪些文件** | `python drive/agent-trail.py --list`，再 `--id <前缀>`（可加 `--thinking` / `--http` / `--files` / `--commands`；见 [TODO](docs/TODO.md) §14.7） |
+| **比较两个策略谁更好**（成对、同种子） | `python drive/arena-eval.py --seeds 1-3 --contenders null,miner`（先起服务器；见 [TODO](docs/TODO.md) §17.8） |
 
 ## 铁律（都是违反过、吃过亏的）
 
@@ -62,14 +63,18 @@
 ```powershell
 # 编译（不启游戏，2 秒）
 $jc = 'C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\javac.exe'
-$mj = 'C:\dsh\Mindustry-src\desktop\build\libs\Mindustry.jar'
+# 引擎 jar：优先 server-release.jar（胖包，含 arc，也是起服器用的那份）。
+# desktop/build/libs/Mindustry.jar 只管客户端，重建过才有；
+# **别用 C:\dsh\_dl\ 下那份原版** —— 它没有本 fork 的补丁，编出来会报
+# `找不到符号: spectator`。详见 docs/DEVELOPING.md §二。
+$mj = 'C:\dsh\Mindustry-src\server\build\libs\server-release.jar'
 & $jc -encoding UTF-8 -cp $mj -d mod\classes (Get-ChildItem mod\src\aiarena\*.java).FullName
 ```
 
 | 层次 | 手段 | 要不要起游戏 |
 |---|---|---|
 | 编译 / class 集合一致性 | 上面的 `javac` + `jar tf` 比对 | 不要 |
-| **离线断言套件**（94 项：JSON 转义 / 响应信封 / 审计判定 / 状态码映射 / 端点数量 / 错误码集合 / `shape` 取值 / jar 条目 / 文档里写死的数字 / **WS 频道三处同源** / 死参数扫描 / `StallWatch` 快照同源） | `python drive/offline-checks.py`（`--src` 可跳过 JVM） | 不要 |
+| **离线断言套件**（97 项：JSON 转义 / 响应信封 / 审计判定 / 状态码映射 / 端点数量 / 错误码集合 / `shape` 取值 / jar 条目 / 文档里写死的数字 / **WS 频道三处同源** / **换图清空跨局存储** / **策略包能 import** / **arena-eval 钉住种子** / 死参数扫描 / `StallWatch` 快照同源） | `python drive/offline-checks.py`（`--src` 可跳过 JVM） | 不要 |
 | **`skill/` 边界检查**（参赛者可见包有没有泄漏游戏内情） | `python drive/check-boundary.py`（先 `--selftest`） | 不要 |
 | **文档按需检索**（取某一节，而不是整份读） | `python drive/docs-index.py --grep/-read` | 不要 |
 | 全功能回归 | `.\stress-test.ps1`（62 用例，自起服务器） | 要 |

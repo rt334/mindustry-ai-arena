@@ -775,7 +775,7 @@ public static Team get(int id){ return all[((byte)id) & 0xff]; }
   /v1/{referee}/diag                      服务端诊断计数器
   /v1/{referee}/observe                   视角切换
   /v1/{referee}/record                    录像开关
-  /v1/{referee}/setup?map=                加载地图 + 放核心 + 生成建造单位
+  /v1/{referee}/setup?map=&seed=          加载地图 + 放核心 + 生成建造单位（seed 固定矿与墙）
   /v1/{referee}/host                      打开游戏端口 6567
   /v1/{referee}/start                     解除暂停
   /v1/{referee}/fog                       迷雾开关
@@ -1154,7 +1154,7 @@ GET  /v1/{agent}/map?x=&y=&w=&h=                区域地图（视野过滤，�
 POST /v1/{agent}/place?x=&y=&block=&rot=&config=
 POST /v1/{agent}/break?x=&y=
 POST /v1/{agent}/config?x=&y=&value=
-GET  /v1/{admin}/setup?map=&fog=&units=          初始化对局（仅 admin）
+GET  /v1/{admin}/setup?map=&seed=&fog=&units=    初始化对局（仅 admin；seed 固定矿与墙）
 ```
 
 **验证结果**（真实 headless 服务器）：

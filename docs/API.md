@@ -1096,14 +1096,35 @@ rot=3   -> appliedRot=3      ← 正常，两者一致
 （2026-10-06 实测六组，与 `/buildings` 回读的实际 `rotation` 逐条一致。）
 
 **注意：不可旋转的方块，`appliedRot` 恒为 `0`。** 引擎的 `Block.rotate` 默认 `false`，
-`conveyor` / 炮塔 / 钻机这类是 `true`，而 `sorter` 这类是 `false` —— 后者在引擎里
+`conveyor` / 炮塔这类是 `true`，而 `sorter` 这类是 `false` —— 后者在引擎里
 **根本没有朝向**（`/buildings` 回读永远是 0）。所以对它传 `rot=2` 也不会得到 2，
 这是如实反映，不是越界环绕。判据见 `ENGINE-NOTES` §三十三。
+
+> **`mechanical-drill` 也回报 `0`（2026-11-11 实测）**：传 `rot=3`，`appliedRot`
+> 与 `/buildings` 回读都是 `0`。所以别指望用 `rot` 决定钻机「朝哪边输出」——
+> **钻机的卸货与 `rot` 无关，向四邻任何接受该物品的方块卸货**。
+> 要控流向就在下游用传送带，不在钻机上调朝向。
 
 **`anchorX` / `anchorY` 用来解释 footprint 落点**：接口一律给**中心**坐标，
 而引擎内部按**左上角**定位，两者差一个随尺寸变的偏移量。
 与其让每个 AI 自己推这个偏移，不如把换回来的结果直接给出 ——
 **所以算边界直接读 `anchorX`/`anchorY`，不要按「中心 ± size/2」推（那是错的）。**
+
+实测出的准确关系是（2026-11-11，两个尺寸各验一次）：
+
+```
+x, y  =  anchorX + (size-1)//2 ,  anchorY + (size-1)//2
+```
+
+| 方块 | `size` | `/place` 传 `x,y` | 回读 `anchorX,anchorY` |
+|---|---|---|---|
+| `core-nucleus` | 5 | （不适用，核心不靠 `/place` 建） | `59,102` → 读接口报 `61,104` |
+| `mechanical-drill` | 2 | `61,107` | `61,107` |
+| `conveyor` | 1 | `61,107` | `61,107` |
+
+**偶数尺寸的中心与左上角重合**，所以 2×2 的方块不要「再减一格」。
+写死机判断时用上面这个式子，别用 `anchor + size//2` —— 后者在 2×2 上偏一格，
+后果是建成了但回读永远查不到自己那台。
 
 ### `/place` 的 `unit` 参数
 
@@ -1262,7 +1283,7 @@ POST /place?shape=path&path=273,78;278,78;278,82&block=conveyor
 
 | 接口 | 说明 |
 |---|---|
-| `POST /referee/setup?map=` | 加载地图、放核心、生成建造单位 |
+| `POST /referee/setup?map=&seed=` | 加载地图、放核心、生成建造单位。**`seed` 固定矿脉与墙体**，见下 |
 | `POST /referee/host` | 打开游戏端口 6567 |
 | `POST /referee/start` | 解除暂停 |
 | `GET /referee/fog` | 读取当前迷雾设置（`fog` / `staticFog` / `pvp`） |
@@ -1275,6 +1296,37 @@ POST /place?shape=path&path=273,78;278,78;278,82&block=conveyor
 | `POST /referee/admin?action=observe&player=<id>` | 把某玩家设为观战 |
 
 裁判**不能替别队建造** —— 越权请求会返回该格对其队伍不可见。
+
+### `POST /referee/setup` 的 `seed`：为什么必须有
+
+**官方 PvP 图每次 `loadMap` 都会重新铺矿与墙。** 具体是哪几张用 `/maps` 查，
+这里不写名字 —— 写了等于顺带告诉你该去期待什么地形。
+
+实测同一张图连开四次、窗口固定 `(29,72,64×64)`：
+
+| 层 | 四次是否相同 |
+|---|---|
+| `floor`（底地形） | ✅ 一样 |
+| `liquid` | ✅ 一样 |
+| `overlay` / `drop`（矿脉） | ❌ 每次不同 |
+| `block`（墙体） | ❌ 每次不同 |
+
+后果不是「有点吵」，而是**没有可比的实验**：同一份代码、同一个窗口，视野与
+核心位置都一样，却能选出不同的目标矿、产量差出几成。
+这不是「噪声」，是**换了局面**。
+
+所以 `setup` 收一个 `seed`：
+
+```
+POST /v1/referee/setup?map=<名字>&seed=42
+```
+
+传了就在 `loadMap` 之前把全局随机源设成这颗种子 —— 实测四次加载，
+`floor` / `liquid` / `overlay` / `drop` / `block` 五层指纹**全部一致**。
+不传就是原来的行为（每次都不一样）。
+
+> 这是**组织者能力**：它改变的是「这一局的开局局面」，不是「谁能看见什么」，
+> 所以不触及对等约束。要做成对比较 / 换边比较，必须先固定 `seed` 与 `map`。
 
 ---
 

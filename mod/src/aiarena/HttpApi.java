@@ -4104,9 +4104,29 @@ public final class HttpApi {
             //
             // StallWatch 的报警表按 `"x,y"` 坐标字符串索引，跨图复用同一格坐标
             // 会沿用上一张图的计时 —— 表现出来是换图后第一拍就报「已堵 300 秒」。
+            //
+            // RateTracker 同理但更隐蔽：它的环形缓冲按 tick 索引。重开后新局的
+            // tick 从 0 开始、比旧局的小，于是 `/rates` 的窗口整段落在**旧局**的
+            // 采样上 —— 实测换图后 fromTick=28289..35484 而当前 tick 才 4578，
+            // 返回的是上一局的核心库存。不清它会同时坏掉两件事：
+            // 指标读到别的局的数，以及 AI 以为上局的产量是自己的。
+            //
+            // EventLog / VisionTracker / Commander 三处是从**死代码**里捞出来的：
+            // 它们的 clear() 都写了、注释都写着「换图时清空」，但从来没被调用过。
+            //   EventLog     —— 序号 nextSeq 不重置：新局第一条事件的 seq 接着上一局，
+            //                   `/watch?since=0` 还能读到上一局的事件（含坐标）。
+            //   VisionTracker —— prevUnits/prevBuilds 留着上一局的实体 id。引擎会复用
+            //                   id，于是新局里一个**从没见过的单位**可能被判成「已经见过」，
+            //                   于是不发 unitSpotted —— 表现为「事件漏了」，极难查。
+            //   Commander     —— moveOrders 按单位 id 索引，id 复用后残留的移动指令
+            //                   会落到新局某支部队头上。
             Shadow.clear();
             Intel.clearAll();
             StallWatch.clear();
+            RateTracker.clear();
+            EventLog.clear();
+            VisionTracker.clear();
+            Commander.clearMoveOrders();
 
             // 清理所有队伍的残留数据。
             //
@@ -4120,6 +4140,29 @@ public final class HttpApi {
                 if (td == null) continue;
                 td.cores.clear();
                 td.buildings.clear();
+            }
+
+            // 官方 PvP 图（`Maps.pvpMaps` = veins/glacier/passage）每次 loadMap
+            // 都会**重新铺矿与墙** —— 实测同一张 veins 连开三次，`floor`/`liquid`
+            // 层的指纹一模一样，而 `overlay`/`drop`/`block` 层每次都不同。
+            //
+            // 这件事直接决定了「能不能做对照实验」：地图不可复现，就没有
+            // 「同样的输入跑两次」这回事，成对比较、换边比较全都无从谈起
+            // （实测同一策略在同一张图上选出 copper / sand / coal 三种目标）。
+            //
+            // 所以给 `?seed=` 一个入口：在 loadMap 之前把全局随机源设成同一颗种子。
+            // 不传就保持原行为（每次都不一样）。**这是组织者能力** ——
+            // 它改变的是「这一局的初始局面」，不是「谁能看见什么」，不触及对等约束。
+            String seedStr = p.get("seed", null);
+            if (seedStr != null && !seedStr.isEmpty()) {
+                try {
+                    long seed = Long.parseLong(seedStr.trim());
+                    arc.math.Mathf.rand.setSeed(seed);
+                    log.append("seed=").append(seed).append("; ");
+                } catch (NumberFormatException e) {
+                    future.complete(Json.error(1001, "bad seed: " + seedStr));
+                    return;
+                }
             }
 
             Vars.world.loadMap(chosen, new mindustry.game.Rules());
