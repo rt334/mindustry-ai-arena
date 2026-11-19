@@ -132,7 +132,7 @@ $id0 = $fighters[0].id
 Write-Host "  裁判 $($refAgent.id)  参战 $(($fighters | ForEach-Object { $_.id }) -join ', ')"
 
 # 初始化对局
-$setup = Req 'GET' "/v1/$($refAgent.id)/setup?map=veins" $refTok
+$setup = Req 'POST' "/v1/$($refAgent.id)/setup?map=veins" $refTok
 if ($setup.Code -ne '200') { throw "setup 失败: $($setup.Body)" }
 Write-Host "  对局已初始化" -ForegroundColor Green
 
@@ -337,7 +337,7 @@ Sub "鉴权与越权"
 Assert 'edge' '无 token'           (Req 'GET' "/v1/$id0/state" $null) '401'
 Assert 'edge' '错误 token'         (Req 'GET' "/v1/$id0/state" 'wrongtokenwrongtoken') '401'
 Assert 'edge' '跨 agent 访问'      (Req 'GET' "/v1/$($refAgent.id)/state" $tok0) '403'
-Assert 'edge' '非 admin 调 setup'  (Req 'GET' "/v1/$id0/setup?map=veins" $tok0) '403'
+Assert 'edge' '非 admin 调 setup'  (Req 'POST' "/v1/$id0/setup?map=veins" $tok0) '403'
 Assert 'edge' '非 admin 调 record' (Req 'POST' "/v1/$id0/record?action=start" $tok0) '403'
 
 Sub "视角降级（非 admin 请求 view=all 应静默降级而非报错）"

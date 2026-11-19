@@ -339,6 +339,28 @@ def source_checks() -> None:
         ok("arena-eval 的 setup 调用带 seed=", bool(m and "seed=" in m.group(0)),
            f"实际: {m.group(0) if m else '找不到 setup 调用'}")
 
+    # --- 改世界的 action 必须是 POST ---
+    # 2026-11-19：这一层原本**完全不看 HTTP 方法** —— `GET /v1/alpha/place?...`
+    # 一样建方块、`GET /v1/referee/setup?map=...` 一样换图。踩到的第一个症状是
+    # `GET /v1/referee/host` 顺手打开游戏端口并清空 Groups.player。
+    # 现在 route() 里有一道闸门 + 一张 MUTATING_ACTIONS 表，这三条断言盯着它别退化。
+    m = re.search(r"MUTATING_ACTIONS\s*=\s*\n?\s*java\.util\.Set\.of\((.*?)\);", http, re.S)
+    if not m:
+        rec("改世界的 action 必须是 POST", "SKIP", "没找到 MUTATING_ACTIONS（改写法了？）")
+    else:
+        acts = set(re.findall(r'"(\w+)"', m.group(1)))
+        required = {"place", "break", "batch", "config", "command", "control",
+                    "setup", "start", "chat", "fog"}
+        ok(f"MUTATING_ACTIONS 覆盖关键写操作（{len(required)} 个）",
+           required <= acts, f"缺: {sorted(required - acts)}")
+        # 只读的、以及自己按方法分流的，不许进这张表 —— 进了就等于关掉自己
+        forbidden = {"state", "map", "buildings", "units", "host", "observe", "ping"}
+        ok("MUTATING_ACTIONS 不含只读/自分流 action",
+           not (forbidden & acts), f"不该有: {sorted(forbidden & acts)}")
+        ok("route() 里真的拦了（1405 + 方法判定）",
+           "getRequestMethod" in http and "1405" in http,
+           "缺 getRequestMethod 或 1405，闸门可能被删了")
+
     # --- 死参数扫描（TODO §十一）：读进来但从未使用的请求参数 ---
     # 这类参数不报错、不告警、返回值也正常，只在语义上骗人 —— 只能靠扫。
     dp = ROOT / "drive" / "check-dead-params.py"

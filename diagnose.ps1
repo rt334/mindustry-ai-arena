@@ -109,7 +109,7 @@ function Api($path, $method = 'GET') {
 }
 
 Say "初始化对局"
-Api "/v1/referee/setup?map=$Map" | Out-Null
+Api "/v1/referee/setup?map=$Map" 'POST' | Out-Null
 Start-Sleep -Seconds 3
 Api "/v1/referee/host" 'POST' | Out-Null
 Start-Sleep -Seconds 3

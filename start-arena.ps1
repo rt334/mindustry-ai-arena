@@ -219,7 +219,7 @@ Write-Host ("  参战    {0}" -f (($fighters | ForEach-Object { $_.id }) -join '
 Write-Head "初始化对局（$Map）"
 
 $setupUrl = "http://127.0.0.1:$Port/v1/$($refAgent.id)/setup?map=$Map&fog=$($Fog.ToString().ToLower())"
-$setup = Invoke-RestMethod -Uri $setupUrl -Headers @{ Authorization = "Bearer $refToken" } -TimeoutSec 30
+$setup = Invoke-RestMethod -Uri $setupUrl -Method Post -Headers @{ Authorization = "Bearer $refToken" } -TimeoutSec 30
 
 if (-not $setup.ok) { throw "setup 失败: $($setup.error)" }
 

@@ -134,6 +134,7 @@ $ curl -s http://127.0.0.1:7199/v1/bridge/alpha
 | `1009` | 400 | `/place` 被引擎拒绝，非占用所致（地形 / 规则 / 权限） |
 | `1401` | 401 | 鉴权失败 |
 | `1403` | 403 | 权限不足（admin 专属端点、token 与 agent 不符） |
+| `1405` | 405 | **改了方法**：会改世界的 action（`place`/`break`/`batch`/`setup`/`start` 等）只接受 `POST`，用 `GET` 会拿到这一条 |
 | `1429` | 429 | 限流超限（每 agent 一个令牌桶，默认 `60/s`、突发 200，见「限流」一节） |
 | `1500` | 500 | 服务端异常 |
 
@@ -1284,7 +1285,8 @@ POST /place?shape=path&path=273,78;278,78;278,82&block=conveyor
 | 接口 | 说明 |
 |---|---|
 | `POST /referee/setup?map=&seed=` | 加载地图、放核心、生成建造单位。**`seed` 固定矿脉与墙体**，见下 |
-| `POST /referee/host` | 打开游戏端口 6567 |
+| `GET /referee/host` | **只读**：报 `open` / `port` / `players` / `units` / `state`，不动世界 |
+| `POST /referee/host` | 打开游戏端口 6567（会清 `Groups.player`，随后重建 AI 玩家） |
 | `POST /referee/start` | 解除暂停 |
 | `GET /referee/fog` | 读取当前迷雾设置（`fog` / `staticFog` / `pvp`） |
 | `POST /referee/fog?fog=false` | 关掉迷雾（`fog=true&static=true` 打开并同步静态位图） |

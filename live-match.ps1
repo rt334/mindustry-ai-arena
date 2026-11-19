@@ -127,7 +127,7 @@ $fighters = @($cfg.agents | Where-Object { -not $_.admin })
 
 Say "初始化对局（$Map）"
 $s = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/v1/referee/setup?map=$Map" `
-    -Headers @{ Authorization = "Bearer $ref" } -TimeoutSec 30
+    -Method Post -Headers @{ Authorization = "Bearer $ref" } -TimeoutSec 30
 if (-not $s.ok) { throw "setup 失败: $($s.error)" }
 Step "地图 $($s.data.map)  $($s.data.width)x$($s.data.height)"
 foreach ($c in $s.data.cores) {

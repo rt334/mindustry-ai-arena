@@ -51,6 +51,21 @@ public final class HttpApi {
     /** 主线程任务等待上限。超时即放弃，避免 HTTP 线程被永久占住。 */
     private static final long POST_TIMEOUT_MS = 3000;
 
+    /**
+     * **会改世界的 action** —— 对它们只接受 POST。
+     *
+     * 判据是「这件事会不会留下痕迹」：改地形、改库存、改规则、换图、发聊天
+     * 都算；只读的快照不算。`observe`（只切摄像机）与 `host`（处理器自己按
+     * 方法分流）刻意排除。
+     *
+     * 加新端点时**必须**先想一下它属于哪边：只读就不用进来，会写就得进来，
+     * 否则 `GET /v1/<agent>/<action>` 会变成一条谁都没打算提供的写入口。
+     */
+    private static final java.util.Set<String> MUTATING_ACTIONS =
+        java.util.Set.of("place", "break", "batch", "config", "command", "control",
+                         "blueprint", "spawn", "mine", "chat", "record",
+                         "start", "fog", "admin", "setup");
+
     private static HttpServer server;
 
     private HttpApi() {}
@@ -163,6 +178,26 @@ public final class HttpApi {
             }
             if (!agent.id.equals(agentId)) {
                 respond(ex, 403, Json.error(1403, "token does not belong to agent '" + agentId + "'"));
+                return;
+            }
+
+            // 「改世界的动作必须是 POST」。
+            //
+            // 这个接口层原本**完全不看 HTTP 方法**：`GET /v1/alpha/place?...`
+            // 一样会建方块，`GET /v1/referee/setup?map=...` 一样会换图。
+            // 实测踩到的第一个症状是 `GET /v1/referee/host` 顺手把游戏端口打开、
+            // 清空了 Groups.player（见 handleHost 的注释）；但那是同一个根因的一个特例 ——
+            // 一个读接口会改世界，调用方永远无法从「我发的是 GET」推断出「我没动世界」。
+            //
+            // 对 AI 更实际的问题是：一次误发（重试、探测、浏览器里点开）就能
+            // 在对局里留下一个方块，而审计日志按「谁调了什么」记，看不出它本该是只读。
+            //
+            // 例外：`observe`（只切摄像机）与 `host`（处理器自己按方法分流）不算。
+            if (MUTATING_ACTIONS.contains(action)
+                    && !"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+                respond(ex, 405, Json.error(1405,
+                    "method not allowed: /v1/" + agentId + "/" + action
+                    + " changes world state and requires POST"));
                 return;
             }
 
@@ -2783,7 +2818,19 @@ public final class HttpApi {
             return;
         }
         Params p = Params.of(ex);
-        String action = p.get("action", "open");
+        // **GET 是读，POST 才是写。**
+        //
+        // 原来 `action` 的默认值是 `"open"`，与 HTTP 方法无关 —— 于是
+        // `GET /v1/referee/host`（望文生义的一次状态查询）会**真的把端口打开**，
+        // 而 `openServer()` 会清空 `Groups.player`。实测踩到：查一次状态，
+        // 场上 4 个 AI 影子玩家被清掉、重建回来后单位从 4 变成 1。
+        // 一个读接口带副作用比它少个功能糟糕得多 —— 调用方永远不知道
+        // 「我这次到底动了世界没有」。
+        //
+        // 现在：GET 恒为 status（只读），POST 默认 open，也可以显式传
+        // `?action=status` 做一次带鉴权的探测。
+        boolean isRead = !"POST".equalsIgnoreCase(ex.getRequestMethod());
+        String action = isRead ? "status" : p.get("action", "open");
 
         postToGame(ex, () -> {
             if (Vars.netServer == null) {
@@ -2803,6 +2850,8 @@ public final class HttpApi {
                     .put("open", open)
                     .put("port", port)
                     .put("players", mindustry.gen.Groups.player.size())
+                    .put("units", mindustry.gen.Groups.unit.size())
+                    .put("readOnly", isRead)
                     .put("state", Vars.state.getState().name()).toString());
             }
 
