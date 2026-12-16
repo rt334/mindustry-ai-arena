@@ -60,6 +60,11 @@ class World:
             self.tiles: dict[tuple[int, int], dict] = {}
             self.tiles_loaded = False
             self.tiles_settled = False
+            self.fetched_chunks: set[tuple[int, int]] = set()
+            self._map_requests: list[tuple[int, int, int, int]] = []
+
+            # 命令回执环形缓冲（由 runner 在收到 WS ack 后写入，供策略即时避坑）
+            self.recent_acks: list[dict] = []
 
             # 轮询来的两样（不是推送）
             self.rates_core: dict[str, float] = {}
@@ -126,11 +131,57 @@ class World:
             self.stalls_tick = self.tick
 
     def set_tiles(self, items):
-        """`/map` 的 `tiles` 数组。按 (x,y) 索引；只收可见格。"""
+        """`/map` 的 `tiles` 数组。按 (x,y) 索引；合并进地形缓存。"""
         with self._lock:
             for t in items or []:
-                self.tiles[(t.get("x"), t.get("y"))] = t
+                tx, ty = t.get("x"), t.get("y")
+                if tx is None or ty is None:
+                    continue
+                self.tiles[(tx, ty)] = t
+                self.fetched_chunks.add((int(tx) // 32, int(ty) // 32))
             self.tiles_loaded = True
+
+    def push_ack(self, ack: dict):
+        """写入一条规范化的命令回执，供策略读取（保留最近 64 条）。"""
+        with self._lock:
+            self.recent_acks.append(ack)
+            if len(self.recent_acks) > 64:
+                del self.recent_acks[:-64]
+
+    def failed_acks(self, since_tick: int = 0) -> list[dict]:
+        """返回自 `since_tick` 以来失败的命令回执列表。"""
+        with self._lock:
+            return [a for a in self.recent_acks
+                    if not a.get("ok") and int(a.get("tick") or 0) >= since_tick]
+
+    def request_map(self, x: int, y: int, w: int = 32, h: int = 32):
+        """策略按需请求补拉一块 `/map`（非阻塞，由 runner 异步拉取）。"""
+        with self._lock:
+            ww = self.world_w or 512
+            wh = self.world_h or 512
+            x0 = max(0, min(ww - 1, int(x)))
+            y0 = max(0, min(wh - 1, int(y)))
+            rw = max(1, min(64, int(w), ww - x0))
+            rh = max(1, min(64, int(h), wh - y0))
+            while rw * rh > 4096:
+                if rw >= rh:
+                    rw -= 1
+                else:
+                    rh -= 1
+            req = (x0, y0, rw, rh)
+            if req not in self._map_requests and len(self._map_requests) < 16:
+                self._map_requests.append(req)
+
+    def drain_map_requests(self) -> list[tuple[int, int, int, int]]:
+        """取出并清空待拉取的 `/map` 区域列表（供 runner 消费）。"""
+        with self._lock:
+            out = list(self._map_requests)
+            self._map_requests.clear()
+            return out
+
+    def has_chunk(self, cx: int, cy: int) -> bool:
+        with self._lock:
+            return (cx, cy) in self.fetched_chunks
 
     def mark_tiles_settled(self):
         """地形/视野快照稳定了（`run.py` 拉到连续两次可见格数一样时置真）。
@@ -161,12 +212,11 @@ class World:
     def buildable(self, x, y):
         """这一格能不能下建造单。
 
-        ⚠ 这是**保守估计**，不是引擎判据：`/map` 给 `floor` / `block` /
-        `overlay` / `liquid` / `deep` / `drop`，但**没给 `solid` / `passable`**。
-        所以这里只能排除明显不能建的情况。真正的判据仍是引擎，
-        我们只是把「一眼就知道会失败」的那些先筛掉。
+        优先使用 `/map` 返回的引擎级字段 `solid` / `passable`（API 1.5+）；
+        连旧版服务端未返回这两个字段时，自动退回保守排除（`block != air` /
+        `deep` / 水面 / 液体）。
 
-        **`liquid` 为 `"air"` 表示没有液体**（`HttpApi.putLiquidInfo:4934`），
+        **`liquid` 为 `"air"` 表示没有液体**（`HttpApi.putLiquidInfo`），
         不是「有液体」—— 把 `"air"` 当真会把整张图判成不可建
         （实测踩过一次：核心四周全被判死）。
 
@@ -175,6 +225,10 @@ class World:
         """
         t = self.tile(x, y)
         if not t or not t.get("visible"):
+            return False
+        if t.get("solid") is True:
+            return False
+        if t.get("passable") is False:
             return False
         if t.get("block") != "air":
             return False
@@ -202,6 +256,21 @@ class World:
         """过滤出己方的条目（推送里也含视野内敌方）。"""
         tid = self.team_id
         return [b for b in arr if b.get("team") == tid]
+
+    def enemies(self, arr):
+        """过滤出当前视野内非己方、非中立(team=0)的敌方条目。"""
+        tid = self.team_id
+        return [b for b in arr if b.get("team") not in (None, tid, 0)]
+
+    def enemy_buildings(self):
+        return self.enemies(self.buildings)
+
+    def enemy_units(self):
+        return self.enemies(self.units)
+
+    def enemy_cores(self):
+        return [b for b in self.enemy_buildings()
+                if str(b.get("block", "")).startswith("core")]
 
     def cores(self):
         """己方核心。引擎里核心的 block 名都以 `core` 开头。"""

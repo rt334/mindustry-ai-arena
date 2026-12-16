@@ -39,13 +39,26 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:      # 3.6 及更早没有 reconfigure；真崩了也无妨，继续跑
         pass
 
-JAVAC = Path(r"C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\javac.exe")
-JAVA = Path(r"C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\java.exe")
-# 引擎 jar 的路径**不稳定** —— `Mindustry-src` 是外部 checkout，随时可能被
-# 重新拉取/清理，`desktop/build/libs/` 会整棵消失（2026-11-12 实测：本套件
-# 因此从 95 项掉到 20 项，`Java 断言` 变 SKIP，看上去像「断言少了」而不是
-# 「找不到 jar」）。所以按候选顺序找第一个存在的，而不是写死一条路径。
-MIND_JAR_CANDIDATES = [
+import os
+import shutil
+
+_JDK_ENV = os.environ.get("ARENA_JDK_DIR") or os.environ.get("JAVA_HOME") or ""
+_EXE_SFX = ".exe" if sys.platform == "win32" else ""
+JAVAC = (
+    Path(_JDK_ENV) / "bin" / f"javac{_EXE_SFX}" if _JDK_ENV else
+    (Path(shutil.which("javac")) if shutil.which("javac") else
+     Path(r"C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\javac.exe"))
+)
+JAVA = (
+    Path(_JDK_ENV) / "bin" / f"java{_EXE_SFX}" if _JDK_ENV else
+    (Path(shutil.which("java")) if shutil.which("java") else
+     Path(r"C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\java.exe"))
+)
+# 引擎 jar 的路径支持环境变量覆盖，其次按候选顺序找第一个存在的。
+_ENV_JAR = os.environ.get("ARENA_MINDUSTRY_JAR", "").strip()
+MIND_JAR_CANDIDATES = ([Path(_ENV_JAR)] if _ENV_JAR else []) + [
+    ROOT / "server-run" / "server-release.jar",
+    Path("/opt/mindustry/server-release.jar"),
     Path(r"C:\dsh\Mindustry-src\desktop\build\libs\Mindustry.jar"),
     Path(r"C:\dsh\Mindustry-src\server\build\libs\server-release.jar"),
     Path(r"C:\dsh\Mindustry-src\core\build\libs\core-release.jar"),
@@ -61,7 +74,7 @@ BUILD_DIR = ROOT / "_work" / "offline-classes"
 
 # ---- 这几个数字一变就要同步：文档（DESIGN §6.1 / README / SKILL）。
 #      收成常量，免得每次加端点都要在好几处改同样的数。----
-EXPECTED_ACTIONS = 37        # route() 里 case 的个数（= /v1/<agent>/<action> 端点数）
+EXPECTED_ACTIONS = 38        # route() 里 case 的个数（= /v1/<agent>/<action> 端点数）
 EXPECTED_JAR_ITEMS = 50      # 1 mod.hjson + 1 MANIFEST.MF + 2 目录项 + 46 class
 EXPECTED_CLASSES = 46
 # WS 频道。加一个要同时改三处：CHANNELS 集合、channelJson 的实现、API.md 的通道表。
@@ -378,6 +391,127 @@ def source_checks() -> None:
         detail = "" if passed else " | ".join(
             (r.stdout or r.stderr).strip().splitlines()[-3:])
         rec("死参数扫描（读进来但没用到的参数）", "PASS" if passed else "FAIL", detail)
+
+    # --- API 1.5 回归断言（B1/B2/B3/B5/B6/C1/control/msch/Recorder）---
+    def _slice_method(src: str, sig: str) -> str:
+        i = src.find(sig)
+        if i < 0:
+            return ""
+        j = src.find("\n    private static ", i + len(sig))
+        k = src.find("\n    public static ", i + len(sig))
+        ends = [x for x in (j, k) if x > 0]
+        return src[i:min(ends)] if ends else src[i:]
+
+    # B1: /map 暴露 solid / passable（且迷雾已探索格仅暴露静态地形）
+    map_body = _slice_method(http, "private static void handleMap(")
+    ok("B1: /map 返回 solid 与 passable",
+       '.put("solid",' in map_body and '.put("passable",' in map_body
+       and "isStatic()" in map_body,
+       "handleMap 缺少 solid/passable 或静态地形判定")
+
+    # B2: 规范字段 teamId / teamName / viewTeamId
+    b2_missing = []
+    for meth in ("handleState", "handleUnits", "handleBuildings", "handleStalls", "handleQueue"):
+        body = _slice_method(http, f"private static void {meth}(")
+        if '.put("teamId",' not in body or '.put("teamName",' not in body:
+            b2_missing.append(meth)
+    ok("B2: 读端点统一提供 teamId / teamName", not b2_missing,
+       f"缺少规范字段: {b2_missing}")
+
+    # B3: /batch 单一真源 + 无静默 default -> configure
+    batch_body = _slice_method(http, "private static void handleBatch(")
+    ok("B3: /batch 使用 batchMinArgs 且显式 case \"c\" 拒绝未知 op",
+       "batchMinArgs(" in batch_body and 'case "c" ->' in batch_body
+       and "unknown batch op" in batch_body,
+       "handleBatch 缺少 batchMinArgs 或显式 case \"c\" / default 拒绝")
+
+    # B5: handleMap / handleEvents / handleStream 不重复 Params.of(ex)
+    dup_params = []
+    for meth in ("handleMap", "handleEvents", "handleStream"):
+        body = _slice_method(http, f"private static void {meth}(")
+        if body.count("Params.of(ex)") > 1:
+            dup_params.append(meth)
+    ok("B5: handleMap/Events/Stream 无重复 Params.of(ex)", not dup_params,
+       f"重复解析: {dup_params}")
+
+    # B6: 观战者 viewTeamOf 以 pl.spectator / pl.team() 为真源，setup 同步观战者
+    aiarena_src = (ROOT / "mod" / "src" / "aiarena" / "AIArena.java").read_text(encoding="utf-8")
+    vt_body = _slice_method(aiarena_src, "public static int viewTeamOf(")
+    ok("B6: viewTeamOf 以 pl.team() 为真源且 setup 同步观战者",
+       "pl.spectator" in vt_body and "Team.derelict" in vt_body
+       and "syncObserverView(" in http,
+       "viewTeamOf 未校验 pl.spectator/Team.derelict 或 handleSetup 未调用 syncObserverView")
+
+    # C1: WsServer hz >= 60 按 tick 对齐推送
+    ws_src = (ROOT / "mod" / "src" / "aiarena" / "WsServer.java").read_text(encoding="utf-8")
+    ok("C1: WsServer hz>=60 走 tick 对齐推送",
+       "c.hz >= 60" in ws_src and "lastPushTick" in ws_src and "System.nanoTime()" in ws_src,
+       "WsServer.tick 缺少 tick 对齐或 nanoTime 相位保持逻辑")
+
+    # §17.12: /control 跨帧接管表与持续开火状态在 clearMoveOrders 一并清空
+    cmd_src = (ROOT / "mod" / "src" / "aiarena" / "Commander.java").read_text(encoding="utf-8")
+    clr_body = _slice_method(cmd_src, "public static void clearMoveOrders(")
+    ok("§17.12: /control 接管表与开火状态持久化且换图清空",
+       "controlledUnitOf(" in cmd_src
+       and "controlledUnits.clear()" in clr_body
+       and "fireOrders.clear()" in clr_body,
+       "Commander 缺少 controlledUnitOf 或 clearMoveOrders 未清空 controlledUnits/fireOrders")
+
+    # §2.2: /blueprint 支持 .msch 二进制读取
+    bp_body = _slice_method(http, "private static void handleBlueprint(")
+    ok("§2.2: /blueprint 支持 .msch 二进制蓝图导入",
+       "Schematics.readBase64(" in bp_body and '"msch/1"' in bp_body,
+       "handleBlueprint 缺少 Schematics.readBase64 或 msch/1 格式标识")
+
+    # §2.1: Recorder 增量哈希与 builds[].items 序列化
+    rec_src = (ROOT / "mod" / "src" / "aiarena" / "Recorder.java").read_text(encoding="utf-8")
+    ok("§2.1: Recorder 录制 builds[].items 并按状态哈希增量输出",
+       "buildStateHash(" in rec_src and '.putRaw("items",' in rec_src,
+       "Recorder 缺少 buildStateHash 或 items 序列化")
+
+    # P0#2: WsServer 有界线程池分发 + HttpApi.isMutatingAction 精确方法路由
+    ok("P0#2: WsServer 使用有界线程池且按 HttpApi.isMutatingAction 选 GET/POST",
+       "ThreadPoolExecutor(" in ws_src
+       and "HttpApi.isMutatingAction(" in ws_src
+       and "cmdPool.shutdownNow()" in ws_src
+       and "static boolean isMutatingAction(" in http,
+       "WsServer 未改为有界线程池或未复用 HttpApi.isMutatingAction")
+
+    # P0#1: bots/run.py 回执回流 on_ack 与 MapFetcher 动态补图
+    run_src = (ROOT / "bots" / "run.py").read_text(encoding="utf-8")
+    ok("P0#1: bots/run.py 支持 on_ack 回执回流与 MapFetcher 动态补图",
+       "world.push_ack(" in run_src and "on_ack(" in run_src and "class MapFetcher" in run_src,
+       "bots/run.py 缺少 push_ack / on_ack / MapFetcher")
+
+    # P1#4: arena-eval 支持 --mode pvp 与 Elo 排行榜
+    eval_src = (ROOT / "drive" / "arena-eval.py").read_text(encoding="utf-8")
+    ok("P1#4: arena-eval 支持 --mode pvp 换边对抗与 Elo 排行",
+       "def one_pvp_run(" in eval_src and "def compute_elo(" in eval_src and '"pvp"' in eval_src,
+       "arena-eval.py 缺少 PvP 模式或 Elo 计算")
+
+    # Arena 平台增强：Audit 覆盖 blueprint/resign、竞赛隔离锁 bridgePublic、/resign 端点
+    audit_src = (ROOT / "mod" / "src" / "aiarena" / "Audit.java").read_text(encoding="utf-8")
+    arena_src = (ROOT / "mod" / "src" / "aiarena" / "AIArena.java").read_text(encoding="utf-8")
+    ok("Arena#1: Audit.MUTATING 覆盖 blueprint 与 resign",
+       '"blueprint"' in audit_src and '"resign"' in audit_src,
+       "Audit.MUTATING 遗漏 blueprint 或 resign")
+    ok("Arena#2: ARENA_TOURNAMENT_MODE 锁定 /v1/bridge/<agent> 为仅裁判可访问",
+       "ARENA_TOURNAMENT_MODE" in arena_src
+       and "AIArena.bridgePublic" in http
+       and "bridgePublic" in arena_src,
+       "缺少竞赛隔离模式 bridgePublic 开关或 HttpApi 鉴权拦截")
+    ok("Arena#3: 支持 POST /v1/<agent>/resign 主动认输",
+       bool(re.search(r'case\s+"resign"\s*->\s*handleResign\(', http))
+       and "private static void handleResign(" in http
+       and '"resign"' in http,
+       "HttpApi 缺少 /resign 路由或 handleResign 实现")
+    ok("Arena#4: 策略 AST 沙箱、选手 Manifest、对称性检验与联赛调度齐全",
+       (ROOT / "bots" / "sandbox.py").exists()
+       and (ROOT / "bots" / "manifest.py").exists()
+       and (ROOT / "arena-maps.json").exists()
+       and (ROOT / "drive" / "map-symmetry.py").exists()
+       and (ROOT / "drive" / "arena-league.py").exists(),
+       "缺少 sandbox / manifest / arena-maps / map-symmetry / arena-league 文件")
 
 
 def main() -> int:

@@ -1,83 +1,1179 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI 竞技场 · 回放</title>
+<title>AI 竞技场 · 大厅与回放</title>
+<meta name="description" content="Mindustry AI 竞技场：赛季 Elo 天梯、历史对局账本、实时 WebSocket 观战与录像轨迹回放台">
+<meta property="og:title" content="AI 竞技场 · 大厅与回放">
+<meta property="og:description" content="Mindustry AI 竞技场：赛季 Elo 天梯、历史对局账本、实时 WebSocket 观战与录像轨迹回放台">
 <style>
-:root{color-scheme:dark;--bg:#0f141c;--panel:#18202c;--line:#2a3547;--ink:#e6ecf5;--muted:#93a1b5;
-      font-family:"Segoe UI","Microsoft YaHei",sans-serif}
-*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--ink)}
-header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline;margin-bottom:12px}
-h1{font-size:20px;margin:0}.muted{color:var(--muted);font-size:12px}
-.layout{display:grid;grid-template-columns:minmax(400px,1fr) 320px;gap:14px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
-canvas{width:100%;display:block;border-radius:6px;background:#0a0f16;cursor:crosshair}
-.controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
-button,select,input{background:#253247;color:var(--ink);border:1px solid #3c4d68;border-radius:6px;
-      padding:6px 9px;font:inherit;font-size:13px}
-button{cursor:pointer}button:hover{background:#30405a}
-input[type=range]{flex:1;min-width:140px;padding:0}
-h2{font-size:13px;color:var(--muted);margin:12px 0 6px}
-#teams,#events{font-size:12px;line-height:1.7;max-height:200px;overflow:auto;white-space:pre-wrap}
-.team{display:flex;justify-content:space-between;gap:8px;padding:5px 7px;border-radius:6px;
-      cursor:pointer;font-size:13px}
-.team:hover,.team.on{background:#243044}
-.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
-#drop{border:2px dashed var(--line);border-radius:10px;padding:34px;text-align:center;color:var(--muted);
-      cursor:pointer;transition:.15s}
-#drop.hot{border-color:#5ab4ff;color:var(--ink);background:#182534}
-#stats{font-size:12px;color:var(--muted);line-height:1.8}
-@media(max-width:900px){.layout{grid-template-columns:1fr}body{padding:10px}}
+:root{
+  color-scheme:dark;
+  --bg:#0b111b;
+  --surface:#131c29;
+  --surface-2:#1a2536;
+  --line:#223044;
+  --ink:#e8eef6;
+  --muted:#8fa0b5;
+  --accent:#38bdf8;
+  --accent-ink:#07131e;
+  --ok:#22c55e;
+  --warn:#f59e0b;
+  --err:#ef4444;
+  --team1:#f472b6;
+  --team2:#38bdf8;
+  --font-sans:"Plus Jakarta Sans","PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono","Cascadia Mono","Consolas",monospace;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--font-sans);
+  font-size:14px;
+  line-height:1.5;
+  letter-spacing:0.01em;
+}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+.st-ok{color:var(--ok);font-weight:600}
+.st-err{color:var(--err);font-weight:600}
+.st-warn{color:var(--warn);font-weight:600}
+
+/* Single-row 3-zone top bar */
+.topbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:24px;
+  padding:0 24px;
+  height:56px;
+  border-bottom:1px solid var(--line);
+  background:var(--surface);
+  position:sticky;
+  top:0;
+  z-index:20;
+}
+.brand{
+  font-size:16px;
+  font-weight:700;
+  letter-spacing:-0.01em;
+  white-space:nowrap;
+  flex-shrink:0;
+}
+.nav{
+  display:flex;
+  align-items:center;
+  gap:4px;
+  height:100%;
+  overflow-x:auto;
+}
+.nav-btn{
+  background:transparent;
+  border:none;
+  border-bottom:2px solid transparent;
+  border-radius:0;
+  color:var(--muted);
+  height:56px;
+  padding:0 16px;
+  font-size:14px;
+  font-weight:500;
+  cursor:pointer;
+  white-space:nowrap;
+  flex-shrink:0;
+  transition:color .15s ease,border-color .15s ease;
+}
+.nav-btn:hover{color:var(--ink);background:transparent}
+.nav-btn.active{
+  color:var(--ink);
+  font-weight:600;
+  border-bottom-color:var(--accent);
+}
+.top-actions{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-shrink:0;
+}
+
+/* Controls */
+button,select,input[type=range],input[type=text],input[type=password]{font:inherit}
+button,select,input[type=text],input[type=password]{
+  background:var(--surface-2);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:7px 12px;
+  font-size:13px;
+  line-height:1.25;
+  white-space:nowrap;
+  flex-shrink:0;
+  transition:background .15s ease,border-color .15s ease;
+}
+input[type=text],input[type=password]{white-space:normal;min-width:140px}
+input[type=text]:focus,input[type=password]:focus{outline:none;border-color:var(--accent)}
+button{cursor:pointer}
+button:hover,select:hover{background:#223149;border-color:#344966}
+button:focus-visible,select:focus-visible,input:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+button.primary{
+  background:var(--accent);
+  color:var(--accent-ink);
+  border-color:var(--accent);
+  font-weight:600;
+}
+button.primary:hover{background:#5ccbfa;border-color:#5ccbfa}
+button.subtle{background:transparent;border-color:var(--line);color:var(--muted)}
+button.subtle:hover{color:var(--ink);background:var(--surface-2)}
+button.link-btn{
+  background:transparent;
+  border:none;
+  padding:2px 4px;
+  color:var(--accent);
+  font-size:13px;
+  font-weight:500;
+}
+button.link-btn:hover{background:transparent;text-decoration:underline}
+
+.wrap{max-width:1440px;margin:0 auto;padding:24px}
+.view{display:none}
+.view.active{display:block}
+
+/* Headings & summary bar */
+.page-head{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:12px 24px;
+  margin-bottom:20px;
+}
+.page-title{font-size:20px;font-weight:700;margin:0;letter-spacing:-0.01em}
+.page-sub{font-size:13px;color:var(--muted);margin:0}
+
+.kpi-strip{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:16px;
+  margin-bottom:20px;
+}
+.kpi{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:14px 16px;
+}
+.kpi-label{font-size:12px;color:var(--muted);margin-bottom:4px}
+.kpi-value{font-size:22px;font-weight:700;line-height:1.2}
+.kpi-note{font-size:12px;color:var(--muted);margin-top:4px}
+
+.panel{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:18px;
+}
+.panel + .panel{margin-top:18px}
+.sec-title{
+  font-size:13px;
+  font-weight:600;
+  color:var(--muted);
+  margin:0 0 12px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+}
+.two-col{
+  display:grid;
+  grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);
+  gap:18px;
+  margin-top:18px;
+  align-items:start;
+}
+
+/* Data tables */
+.table-wrap{width:100%;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{
+  text-align:left;
+  font-size:12px;
+  font-weight:600;
+  color:var(--muted);
+  padding:9px 10px;
+  border-bottom:1px solid var(--line);
+  white-space:nowrap;
+}
+td{
+  padding:11px 10px;
+  border-bottom:1px solid #1b2738;
+  vertical-align:middle;
+}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#172233}
+.num{text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.rank-num{font-weight:700;color:var(--muted);width:48px}
+.rank-1{color:#fbbf24}
+.rank-2{color:#cbd5e1}
+.rank-3{color:#d97706}
+.contender-name{font-weight:600;color:var(--ink)}
+.contender-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.h2h-cell{text-align:center;font-family:var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.h2h-pos{color:var(--ok)}
+.h2h-neg{color:var(--err)}
+.h2h-self{color:#46556b}
+
+/* Filter bar */
+.filter-bar{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px;
+  margin-bottom:16px;
+}
+
+/* Live spectator layout */
+.live-bar{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px;
+  margin-bottom:16px;
+  padding:14px 16px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:10px;
+}
+.live-bar input[type=text]{width:240px}
+.live-bar input[type=password]{width:180px}
+.hp-track{
+  width:100%;
+  height:8px;
+  background:#0a1019;
+  border-radius:4px;
+  overflow:hidden;
+  margin:6px 0 8px;
+}
+.hp-fill{height:100%;transition:width .2s ease}
+.team-card{
+  padding:12px 0;
+  border-top:1px solid var(--line);
+}
+.team-card:first-child{padding-top:0;border-top:none}
+.team-head{display:flex;justify-content:space-between;align-items:baseline;font-weight:600}
+.team-metrics{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+  font-size:12px;
+  color:var(--muted);
+}
+.team-metrics strong{display:block;color:var(--ink);font-size:14px;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.ai-thought{
+  margin-top:8px;
+  padding:6px 9px;
+  background:#0a1019;
+  border-left:2px solid var(--accent);
+  border-radius:4px;
+  font-size:12px;
+  color:#cbd5e1;
+  line-height:1.45;
+  word-break:break-word;
+}
+.verdict-banner{
+  margin-top:12px;
+  padding:12px 14px;
+  background:#11231b;
+  border:1px solid #22c55e66;
+  border-radius:8px;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+.legend-strip{
+  display:flex;
+  flex-wrap:wrap;
+  gap:12px;
+  font-size:12px;
+  color:var(--muted);
+  margin-top:8px;
+}
+.legend-item{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.legend-dot{width:8px;height:8px;border-radius:2px;display:inline-block}
+
+/* Core resource & 5s/60s rate table */
+.res-sec{
+  margin-top:14px;
+  padding-top:14px;
+  border-top:1px solid var(--line);
+}
+.res-table{width:100%;border-collapse:collapse;font-size:12px}
+.res-table th{
+  padding:6px 8px;
+  font-size:11px;
+  font-weight:600;
+  color:var(--muted);
+  border-bottom:1px solid var(--line);
+  white-space:nowrap;
+}
+.res-table td{
+  padding:6px 8px;
+  border-bottom:1px solid #1b2738;
+  white-space:nowrap;
+}
+.res-table tbody tr:last-child td{border-bottom:none}
+.res-table tfoot td{
+  padding:7px 8px;
+  border-top:1px solid var(--line);
+  font-weight:600;
+  background:#0f1724;
+}
+.res-name{display:inline-flex;align-items:center;gap:6px}
+.res-dot{width:8px;height:8px;border-radius:2px;flex-shrink:0}
+.res-en{color:var(--muted);font-size:11px}
+.rate-pos{color:var(--ok)}
+.rate-neg{color:var(--err)}
+.rate-zero{color:var(--muted)}
+.team-col-sep{border-left:1px solid var(--line)}
+
+/* Replay loader & workspace */
+.loader-grid{
+  display:grid;
+  grid-template-columns:minmax(320px,1.2fr) minmax(300px,1fr);
+  gap:24px;
+  align-items:start;
+}
+#drop{
+  border:1px dashed #354a68;
+  border-radius:10px;
+  padding:48px 24px;
+  text-align:center;
+  background:var(--surface);
+  cursor:pointer;
+  transition:border-color .15s ease,background .15s ease;
+}
+#drop:hover,#drop.hot{border-color:var(--accent);background:#152334}
+.drop-title{font-size:16px;font-weight:600;margin:0 0 8px}
+.drop-desc{color:var(--muted);font-size:13px;margin:0 0 18px}
+.rec-list{display:flex;flex-direction:column}
+.rec-row{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  padding:10px 8px;
+  border-top:1px solid var(--line);
+  cursor:pointer;
+  transition:background .12s ease;
+}
+.rec-row:first-child{border-top:none}
+.rec-row:hover{background:var(--surface-2)}
+.rec-name{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rec-meta{font-size:12px;color:var(--muted);white-space:nowrap}
+
+.stage{
+  display:grid;
+  grid-template-columns:minmax(520px,1fr) 360px;
+  gap:16px;
+  align-items:start;
+}
+.canvas-wrap{
+  background:#070c14;
+  border-radius:6px;
+  overflow:auto;
+  max-height:62vh;
+  display:flex;
+  justify-content:center;
+  min-height:280px;
+  align-items:center;
+}
+#board,#liveBoard{display:block;cursor:crosshair}
+
+.controls{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center;
+  margin-top:12px;
+}
+input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
+.check-lbl{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-size:13px;
+  color:var(--muted);
+  cursor:pointer;
+  white-space:nowrap;
+}
+
+.spark-wrap{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.spark-head{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  font-size:12px;
+  color:var(--muted);
+  margin-bottom:6px;
+}
+#sparkline{
+  width:100%;
+  height:76px;
+  display:block;
+  background:#0a1019;
+  border-radius:6px;
+  cursor:pointer;
+}
+
+.aside-sec{padding:12px 0;border-top:1px solid var(--line)}
+.aside-sec:first-child{padding-top:0;border-top:none}
+.team-row{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+  padding:6px 8px;
+  border-radius:6px;
+  cursor:pointer;
+  font-size:13px;
+}
+.team-row:hover,.team-row.on{background:var(--surface-2)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px;vertical-align:middle}
+.scroll-box{
+  max-height:175px;
+  overflow:auto;
+  font-size:12px;
+  line-height:1.65;
+  color:var(--ink);
+  white-space:pre-line;
+}
+.trace-note{
+  font-size:13px;
+  color:var(--ink);
+  margin-bottom:8px;
+  padding:6px 0;
+  border-bottom:1px solid var(--line);
+}
+.trace-item{
+  display:flex;
+  justify-content:space-between;
+  gap:8px;
+  padding:3px 0;
+  font-size:12px;
+  border-bottom:1px solid #1b2738;
+}
+.trace-item:last-child{border-bottom:none}
+.stat-grid{
+  display:grid;
+  grid-template-columns:auto 1fr;
+  gap:4px 12px;
+  font-size:12px;
+}
+.stat-k{color:var(--muted)}
+.stat-v{text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+
+#tip{
+  position:fixed;
+  pointer-events:none;
+  z-index:30;
+  display:none;
+  max-width:300px;
+  background:#0a1019F2;
+  border:1px solid #354a68;
+  border-radius:6px;
+  padding:8px 10px;
+  font-size:12px;
+  line-height:1.55;
+  color:var(--ink);
+  white-space:pre-line;
+}
+
+@media(max-width:1080px){
+  .kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .two-col,.loader-grid,.stage{grid-template-columns:1fr}
+  .wrap{padding:16px}
+  .topbar{padding:0 14px;gap:12px}
+}
+@media(max-width:640px){
+  .kpi-strip{grid-template-columns:1fr}
+  .brand{font-size:15px}
+  .nav-btn{padding:0 10px;font-size:13px}
+}
 </style></head><body>
-<header><h1>AI 竞技场 · 回放</h1><span class="muted" id="sub">拖一个 .jsonl 进来，或点击选择</span></header>
+<div id="tip"></div>
 
-<div id="loader">
-  <div id="drop">把录像文件拖到这里<br><span style="font-size:12px">（server-run/config/ai-arena-recordings/*.jsonl）</span></div>
-  <input id="file" type="file" accept=".jsonl,.txt" style="display:none">
-</div>
+<header class="topbar">
+  <div class="brand">AI 竞技场</div>
+  <nav class="nav" aria-label="主导航">
+    <button type="button" class="nav-btn active" data-view="live">实时观战</button>
+    <button type="button" class="nav-btn" data-view="leaderboard">天梯榜单</button>
+    <button type="button" class="nav-btn" data-view="matches">历史对局</button>
+    <button type="button" class="nav-btn" data-view="replay">录像回放</button>
+  </nav>
+  <div class="top-actions">
+    <button type="button" id="btnDemo" class="subtle">加载示例录像</button>
+  </div>
+</header>
 
-<div class="layout" id="stage" style="display:none">
-  <section class="panel">
-    <canvas id="board"></canvas>
-    <div class="controls">
-      <button id="play">播放</button><button id="prev">◀</button><button id="next">▶</button>
-      <input id="seek" type="range" min="0" value="0"><span id="turn" class="muted"></span>
-      <select id="speed"><option value="1">1×</option><option value="2" selected>2×</option>
-        <option value="4">4×</option><option value="10">10×</option></select>
-      <select id="zoom"><option value="fit">适应窗口</option><option value="1">1×</option>
-        <option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+<main class="wrap">
+  <!-- View 1: 天梯榜单 -->
+  <section id="view-leaderboard" class="view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title" id="lbTitle">赛季天梯榜单</h1>
+        <p class="page-sub" id="lbSub">正在载入赛季账本与参赛选手清单…</p>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btnRefreshLb" class="subtle">刷新榜单</button>
+      </div>
     </div>
-    <div class="controls">
-      <select id="keys"><option value="">跳到关键事件…</option></select>
-      <label class="muted"><input type="checkbox" id="showGrid"> 网格</label>
-      <label class="muted"><input type="checkbox" id="follow" checked> 跟随</label>
+
+    <div class="live-bar" style="margin-bottom:20px">
+      <span style="font-weight:600;white-space:nowrap">发起真实策略对抗</span>
+      <select id="runAlpha" aria-label="Alpha 策略">
+        <option value="tactical_siege" selected>Alpha: tactical_siege</option>
+        <option value="fortress_counter">Alpha: fortress_counter</option>
+        <option value="pvp_rush">Alpha: pvp_rush</option>
+        <option value="defense_turret">Alpha: defense_turret</option>
+        <option value="silicon_line">Alpha: silicon_line</option>
+        <option value="miner_multi">Alpha: miner_multi</option>
+        <option value="miner">Alpha: miner</option>
+      </select>
+      <span class="muted">vs</span>
+      <select id="runBeta" aria-label="Beta 策略">
+        <option value="fortress_counter" selected>Beta: fortress_counter</option>
+        <option value="tactical_siege">Beta: tactical_siege</option>
+        <option value="defense_turret">Beta: defense_turret</option>
+        <option value="pvp_rush">Beta: pvp_rush</option>
+        <option value="silicon_line">Beta: silicon_line</option>
+        <option value="miner_multi">Beta: miner_multi</option>
+        <option value="miner">Beta: miner</option>
+      </select>
+      <label class="check-lbl">种子 <input type="text" id="runSeed" value="1" style="width:68px;min-width:68px" aria-label="种子"></label>
+      <button type="button" id="btnRunMatch" class="primary">极速跑完并回放</button>
+      <span class="mono muted" id="runStatus" style="margin-left:auto">在对称战场运行真实 Python 策略</span>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi">
+        <div class="kpi-label">参赛选手</div>
+        <div class="kpi-value mono" id="kpiContenders">—</div>
+        <div class="kpi-note">已注册 Manifest（含沙箱校验）</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">有效对抗局数</div>
+        <div class="kpi-value mono" id="kpiMatches">—</div>
+        <div class="kpi-note">AB/BA 双边互换去偏</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">榜首 Elo</div>
+        <div class="kpi-value mono" id="kpiTopElo">—</div>
+        <div class="kpi-note" id="kpiTopName">—</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">官方图池</div>
+        <div class="kpi-value mono" id="kpiMaps">—</div>
+        <div class="kpi-note">对称性检验 + 种子固定</div>
+      </div>
+    </div>
+
+    <section class="panel">
+      <div class="sec-title">
+        <span>Elo 排名与公平性行为画像</span>
+        <span class="mono muted" id="lbUpdated">—</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>名次</th>
+              <th>选手 / 模型</th>
+              <th>接入方式</th>
+              <th class="num">胜-负-平</th>
+              <th class="num">胜率</th>
+              <th class="num">Elo</th>
+              <th class="num">平均 APM</th>
+              <th class="num">命令错误率</th>
+              <th class="num">P95 决策耗时</th>
+              <th class="num">记录</th>
+            </tr>
+          </thead>
+          <tbody id="lbBody">
+            <tr><td colspan="10" class="muted">加载中…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="two-col">
+      <section class="panel">
+        <div class="sec-title">
+          <span>两两交锋胜负矩阵（行 vs 列）</span>
+          <span class="muted">格式：胜-负</span>
+        </div>
+        <div class="table-wrap" id="h2hWrap"></div>
+      </section>
+
+      <section class="panel">
+        <div class="sec-title">
+          <span>官方版本化图池</span>
+          <span class="mono muted">arena-maps.json</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>地图</th>
+                <th>层级</th>
+                <th class="num">建议时长</th>
+                <th class="num">对称目标</th>
+              </tr>
+            </thead>
+            <tbody id="mapsBody"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </section>
-  <aside class="panel">
-    <h2>队伍</h2><div id="teams"></div>
-    <h2>本帧事件</h2><div id="events"></div>
-    <h2>统计</h2><div id="stats"></div>
-  </aside>
-</div>
+
+  <!-- View 2: 历史对局 -->
+  <section id="view-matches" class="view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">历史对局账本</h1>
+        <p class="page-sub">逐局记录胜负裁决、核心残血、APM 与错误率，支持一键跳入回放调试台</p>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <select id="filterContender" aria-label="按选手筛选">
+        <option value="">全部选手</option>
+      </select>
+      <select id="filterMap" aria-label="按地图筛选">
+        <option value="">全部地图</option>
+      </select>
+      <input type="text" id="filterSearch" placeholder="搜索对局 ID 或裁决原因…" aria-label="搜索对局">
+      <button type="button" id="btnClearFilter" class="subtle">清除筛选</button>
+      <span class="mono muted" id="matchCount" style="margin-left:auto">0 局</span>
+    </div>
+
+    <section class="panel">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>对局</th>
+              <th>地图 / 种子</th>
+              <th>Alpha (队1)</th>
+              <th>Beta (队2)</th>
+              <th>胜者与裁决</th>
+              <th class="num">核心 HP</th>
+              <th class="num">APM (A/B)</th>
+              <th class="num">错误率 (A/B)</th>
+              <th class="num">回放</th>
+            </tr>
+          </thead>
+          <tbody id="matchesBody">
+            <tr><td colspan="9" class="muted">暂无对局记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </section>
+
+  <!-- View 3: 实时观战 -->
+  <section id="view-live" class="view active">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">实时观战台</h1>
+        <p class="page-sub">服务端权威实时执行双边复杂 AI 决策，通过 WebSocket 逐帧推送战况、弹道火网与 AI 实时思路（原版无时限，全核击破定胜负）</p>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btnToggleExtWs" class="subtle">连接外部服务端 (7200)</button>
+      </div>
+    </div>
+
+    <div class="live-bar">
+      <select id="liveAlpha" aria-label="Alpha 队策略">
+        <option value="tactical_siege" selected>Alpha · 多兵种攻城指挥官 (tactical_siege)</option>
+        <option value="fortress_counter">Alpha · 纵深要塞反击大师 (fortress_counter)</option>
+        <option value="pvp_rush">Alpha · 地面快攻派 (pvp_rush)</option>
+        <option value="defense_turret">Alpha · 炮塔固守派 (defense_turret)</option>
+      </select>
+      <span class="muted">VS</span>
+      <select id="liveBeta" aria-label="Beta 队策略">
+        <option value="fortress_counter" selected>Beta · 纵深要塞反击大师 (fortress_counter)</option>
+        <option value="tactical_siege">Beta · 多兵种攻城指挥官 (tactical_siege)</option>
+        <option value="defense_turret">Beta · 炮塔固守派 (defense_turret)</option>
+        <option value="pvp_rush">Beta · 地面快攻派 (pvp_rush)</option>
+      </select>
+      <label class="check-lbl">种子 <input type="text" id="liveSeed" value="1" style="width:58px;min-width:58px" aria-label="地图种子"></label>
+      <select id="liveSpeed" aria-label="直播节奏">
+        <option value="4">1× 原速</option>
+        <option value="8">2× 实时</option>
+        <option value="12" selected>3× 推荐</option>
+        <option value="20">5× 快进</option>
+        <option value="40">10× 极速</option>
+      </select>
+      <button type="button" id="btnStartLive" class="primary">开始实时对抗</button>
+      <button type="button" id="btnStopLive" class="subtle" style="display:none">停止</button>
+      <span class="mono muted" id="liveMeta" style="margin-left:auto">正在连接实时观战频道…</span>
+    </div>
+
+    <div class="live-bar" id="extWsBar" style="display:none">
+      <input type="text" id="wsUrl" value="ws://127.0.0.1:7200/ws" aria-label="外部 WebSocket 地址">
+      <input type="password" id="wsToken" placeholder="Observer Token（可选）" aria-label="观察者令牌">
+      <button type="button" id="btnWsConnect">连接外部观战</button>
+      <button type="button" id="btnWsDisconnect" class="subtle" style="display:none">断开</button>
+    </div>
+
+    <div class="stage">
+      <section class="panel">
+        <div class="canvas-wrap">
+          <canvas id="liveBoard"></canvas>
+        </div>
+        <div class="controls">
+          <span class="mono muted" id="liveClock">等待实时帧流…</span>
+          <label class="check-lbl" style="margin-left:auto"><input type="checkbox" id="liveGrid"> 网格</label>
+        </div>
+        <div class="legend-strip">
+          <span class="legend-item"><span class="legend-dot" style="background:#f472b6"></span>Alpha (队1)</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#38bdf8"></span>Beta (队2)</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#facc15"></span>电网连线 / 电弧 Arc</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#fb923c"></span>迫击炮 Hail / 自爆 Crawler</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#4ade80"></span>修理器 Mender / Nova 治疗</span>
+          <span class="legend-item muted">传送带彩点=真实物料 · D/C/N/A=兵种</span>
+        </div>
+        <div id="liveVerdict" class="verdict-banner" style="display:none"></div>
+        <div class="res-sec">
+          <div class="sec-title">
+            <span>双边核心资源与 5s / 60s 变化率</span>
+            <span style="display:inline-flex;align-items:center;gap:12px">
+              <span class="mono muted" id="liveResWindow" style="font-size:11px;font-weight:400">单位：个/秒</span>
+              <label class="check-lbl" style="font-size:12px;font-weight:400"><input type="checkbox" id="liveResShowAll"> 含零库存原版资源</label>
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table class="res-table">
+              <thead id="liveResHead">
+                <tr>
+                  <th>资源</th>
+                  <th class="num team-col-sep" style="color:var(--team1)">Alpha 库存</th>
+                  <th class="num">5s 变化率</th>
+                  <th class="num">60s 变化率</th>
+                  <th class="num team-col-sep" style="color:var(--team2)">Beta 库存</th>
+                  <th class="num">5s 变化率</th>
+                  <th class="num">60s 变化率</th>
+                </tr>
+              </thead>
+              <tbody id="liveResBody">
+                <tr><td colspan="7" class="muted">等待核心资源数据…</td></tr>
+              </tbody>
+              <tfoot id="liveResFoot"></tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="aside-sec">
+          <div class="sec-title"><span>双队实时战况与 AI 决策</span><span class="mono muted" id="liveViewers">观战 1</span></div>
+          <div id="liveTeams">
+            <div class="muted" style="font-size:13px">正在同步服务端实时战局…</div>
+          </div>
+        </div>
+        <div class="aside-sec">
+          <div class="sec-title"><span>实时战报流</span><span class="mono muted" id="liveEvCount">0</span></div>
+          <div id="liveEvents" class="scroll-box mono">尚无事件</div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- View 4: 录像回放 -->
+  <section id="view-replay" class="view">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">录像回放与策略轨迹调试台</h1>
+        <p class="page-sub mono" id="sub">选择录像文件，或点右上角一键载入内置 PvP 示例</p>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="btnReset" class="subtle" style="display:none">切换录像</button>
+      </div>
+    </div>
+
+    <div id="loader" class="loader-grid">
+      <div id="drop">
+        <p class="drop-title">拖入录像或策略轨迹文件</p>
+        <p class="drop-desc">支持服务端录像 <span class="mono">*.jsonl</span>，并可叠加 <span class="mono">bot-trace-*.jsonl</span> 同步排查失败命令</p>
+        <button type="button" id="btnPick">选择本地文件</button>
+        <input id="file" type="file" accept=".jsonl,.txt" style="display:none">
+      </div>
+      <section class="panel">
+        <div class="sec-title">
+          <span>可用录像</span>
+          <span class="mono" id="libCount">扫描中…</span>
+        </div>
+        <div id="recList" class="rec-list">
+          <div class="muted" style="font-size:12px;padding:8px 0">正在读取录像列表…</div>
+        </div>
+      </section>
+    </div>
+
+    <div class="stage" id="stage" style="display:none">
+      <section class="panel">
+        <div class="canvas-wrap">
+          <canvas id="board"></canvas>
+        </div>
+        <div class="controls">
+          <button type="button" id="play" class="primary">播放</button>
+          <button type="button" id="prev" title="上一帧 (←)">上一帧</button>
+          <button type="button" id="next" title="下一帧 (→)">下一帧</button>
+          <input id="seek" type="range" min="0" value="0" aria-label="帧进度">
+          <span id="turn" class="mono muted" style="font-size:12px"></span>
+          <select id="speed" aria-label="播放速度">
+            <option value="1">1×</option>
+            <option value="2" selected>2×</option>
+            <option value="4">4×</option>
+            <option value="10">10×</option>
+          </select>
+          <select id="zoom" aria-label="缩放">
+            <option value="fit">适应</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+            <option value="8">8×</option>
+            <option value="12">12×</option>
+          </select>
+        </div>
+        <div class="controls">
+          <select id="keys" aria-label="关键事件跳转" style="max-width:260px">
+            <option value="">跳到关键事件…</option>
+          </select>
+          <button type="button" id="btnNextErr" class="subtle" style="display:none">下条失败 ack</button>
+          <button type="button" id="btnLoadTrace" class="subtle">叠加轨迹文件</button>
+          <input id="traceFile" type="file" accept=".jsonl,.txt" style="display:none">
+          <label class="check-lbl"><input type="checkbox" id="showGrid"> 网格</label>
+          <label class="check-lbl"><input type="checkbox" id="showAckMarks" checked> 失败标注</label>
+        </div>
+        <div class="spark-wrap">
+          <div class="spark-head">
+            <span>核心库存（实线）与建筑数（虚线）时间轴 · 点击可跳转</span>
+            <span class="mono" id="sparkReadout"></span>
+          </div>
+          <canvas id="sparkline"></canvas>
+        </div>
+        <div class="res-sec">
+          <div class="sec-title">
+            <span>双边核心资源与 5s / 60s 变化率</span>
+            <span style="display:inline-flex;align-items:center;gap:12px">
+              <span class="mono muted" id="replayResWindow" style="font-size:11px;font-weight:400">单位：个/秒</span>
+              <label class="check-lbl" style="font-size:12px;font-weight:400"><input type="checkbox" id="replayResShowAll"> 含零库存原版资源</label>
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table class="res-table">
+              <thead id="replayResHead">
+                <tr>
+                  <th>资源</th>
+                  <th class="num team-col-sep" style="color:var(--team1)">队1 库存</th>
+                  <th class="num">5s 变化率</th>
+                  <th class="num">60s 变化率</th>
+                  <th class="num team-col-sep" style="color:var(--team2)">队2 库存</th>
+                  <th class="num">5s 变化率</th>
+                  <th class="num">60s 变化率</th>
+                </tr>
+              </thead>
+              <tbody id="replayResBody">
+                <tr><td colspan="7" class="muted">载入录像后显示</td></tr>
+              </tbody>
+              <tfoot id="replayResFoot"></tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="aside-sec">
+          <div class="sec-title"><span>队伍</span><span class="muted" style="font-weight:400">点击聚焦</span></div>
+          <div id="teams"></div>
+        </div>
+
+        <div class="aside-sec">
+          <div class="sec-title">
+            <span>策略轨迹对齐</span>
+            <span class="mono" id="traceSummary">未加载</span>
+          </div>
+          <div id="traceBox" class="scroll-box">
+            <span class="muted">可点左侧「叠加轨迹文件」导入 <span class="mono">bot-trace-*.jsonl</span>，同步查看每拍决策与失败回执。</span>
+          </div>
+        </div>
+
+        <div class="aside-sec">
+          <div class="sec-title"><span>本帧附近事件</span><span class="mono" id="evCount">0</span></div>
+          <div id="events" class="scroll-box mono"></div>
+        </div>
+
+        <div class="aside-sec">
+          <div class="sec-title"><span>录像统计</span></div>
+          <div id="stats" class="stat-grid"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
 
 <script>
 'use strict';
 
-// ── 队伍配色 ────────────────────────────────────────────────────────────
-const TEAM_COLORS = { 0:'#8b95a5', 1:'#ff6b7f', 2:'#5ab4ff', 100:'#ff6b7f', 101:'#5ab4ff',
-                      102:'#7bd99b', 103:'#d7a2ff' };
-const teamColor = t => TEAM_COLORS[t] || '#c0c8d4';
-
-// ── 状态 ────────────────────────────────────────────────────────────────
-let R = null;              // { meta, frames[], eventsByTick }
-let map = null;            // { w, h, floor[], ore[], wall[] } 已解码
-let buildings = new Map(); // key -> {x,y,team,block,health,rot}
-let checkpoints = [];      // [{frame, snapshot: Map}] 每 CHECKPOINT_EVERY 帧一份
-let frameIdx = 0, playing = false, lastTick = 0, focusTeam = -1, followCam = true;
-const CHECKPOINT_EVERY = 100;
-
 const $ = id => document.getElementById(id);
-const cv = $('board'), g = cv.getContext('2d');
+const TEAM_COLORS = {
+  0:'#8b95a5', 1:'#f472b6', 2:'#38bdf8',
+  100:'#f472b6', 101:'#38bdf8', 102:'#4ade80', 103:'#c084fc',
+};
+const teamColor = t => TEAM_COLORS[t] || '#cbd5e1';
 
-// ── RLE 解码：[名称, 段长, 名称, 段长, ...] → 展平 ──────────────────────
+const FLOOR_PALETTE = ['#17202b','#1d2734','#162420','#241f18','#201c28','#1b252e','#26211c','#141c24'];
+const floorColorCache = new Map();
+function floorColor(name) {
+  if (!name) return '#141c24';
+  if (floorColorCache.has(name)) return floorColorCache.get(name);
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  const c = FLOOR_PALETTE[h % FLOOR_PALETTE.length];
+  floorColorCache.set(name, c);
+  return c;
+}
+const ORE_COLORS = {
+  'ore-copper':'#c98a42','ore-lead':'#8f86b4','ore-coal':'#5a606e',
+  'ore-sand':'#d9b489','ore-titanium':'#4fb0c6','ore-thorium':'#b06fa8',
+  'ore-scrap':'#7d8494','ore-beryllium':'#5aa88a','ore-tungsten':'#7a6f9c',
+};
+const ITEM_COLORS = {
+  copper:'#d99d73', lead:'#8c7fa9', coal:'#444954', sand:'#f7cba4',
+  silicon:'#788090', graphite:'#b2c6d2', titanium:'#8da1e3', thorium:'#f9a3c7',
+  metaglass:'#ebeef5', plastanium:'#cbd97f', 'phase-fabric':'#f4ba6e',
+  'surge-alloy':'#f3e979', scrap:'#777777', 'blast-compound':'#ff795e', pyratite:'#ffaa5f',
+  beryllium:'#5aa88a', tungsten:'#7a6f9c', oxide:'#e4ffd6', carbide:'#89769a',
+};
+const CORE_ITEM_ORDER = [
+  'copper', 'lead', 'coal', 'sand', 'silicon', 'graphite',
+  'titanium', 'thorium', 'metaglass', 'plastanium', 'phase-fabric',
+  'surge-alloy', 'scrap', 'blast-compound', 'pyratite',
+  'beryllium', 'tungsten', 'oxide', 'carbide',
+];
+const ITEM_ZH = {
+  copper: '铜', lead: '铅', coal: '煤', sand: '沙',
+  silicon: '硅', graphite: '石墨', titanium: '钛', thorium: '钍',
+  metaglass: '钢化玻璃', plastanium: '塑钢', 'phase-fabric': '相织布',
+  'surge-alloy': '巨浪合金', scrap: '废料', 'blast-compound': '爆炸混合物',
+  pyratite: '硫化物', beryllium: '铍', tungsten: '钨', oxide: '氧化物', carbide: '碳化物',
+};
+const REASON_LABELS = {
+  core_destroyed: '全核心击破',
+  double_ko: '双核同毁',
+  unresolved: '未分胜负',
+  stalemate: '僵局平局',
+};
+
+function collectCoreItemsByTeam(bldgIterable) {
+  const byTeam = {};
+  for (const b of bldgIterable) {
+    if (!b || !String(b.block || '').startsWith('core')) continue;
+    const tid = String(b.team);
+    if (!byTeam[tid]) byTeam[tid] = {};
+    if (b.items && typeof b.items === 'object') {
+      for (const [k, v] of Object.entries(b.items)) {
+        byTeam[tid][k] = (byTeam[tid][k] || 0) + (Number(v) || 0);
+      }
+    }
+  }
+  return byTeam;
+}
+
+function findWindowBase(history, curTick, windowSecs) {
+  if (!history || !history.length) return null;
+  const targetTick = curTick - windowSecs * 60;
+  let base = null;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const pt = history[i];
+    if (pt.tick > curTick) continue;
+    if (pt.tick <= targetTick) {
+      base = pt;
+      break;
+    }
+    base = pt;
+  }
+  if (!base || base.tick >= curTick) return null;
+  const elapsed = (curTick - base.tick) / 60;
+  return elapsed > 0.01 ? { pt: base, elapsed } : null;
+}
+
+function fmtRateCell(td, curVal, baseVal, elapsed) {
+  td.className = 'num mono';
+  if (elapsed == null || elapsed <= 0.01) {
+    td.classList.add('rate-zero');
+    td.textContent = '—';
+    td.title = '采样不足';
+    return;
+  }
+  const delta = curVal - baseVal;
+  const rate = delta / elapsed;
+  const norm = Math.abs(rate) < 0.05 ? 0 : rate;
+  const sign = norm > 0 ? '+' : '';
+  td.textContent = `${sign}${norm.toFixed(1)}/s`;
+  if (norm > 0) td.classList.add('rate-pos');
+  else if (norm < 0) td.classList.add('rate-neg');
+  else td.classList.add('rate-zero');
+  const dSign = delta > 0 ? '+' : '';
+  td.title = `近 ${elapsed.toFixed(1)}s 净变化 ${dSign}${Math.round(delta)} (${Math.round(baseVal)} → ${Math.round(curVal)})`;
+}
+
+function renderCoreResourcesPanel(ids, history, curTick, curByTeam, teamIds, teamsMeta, showAllVanilla) {
+  const headEl = $(ids.head), bodyEl = $(ids.body), footEl = $(ids.foot), winEl = $(ids.win);
+  if (!headEl || !bodyEl || !footEl) return;
+
+  const tList = teamIds.length ? teamIds.slice(0, 2) : [1, 2];
+  const teamLabel = tid => {
+    const metaNm = (teamsMeta || []).find(x => Number(x.id) === Number(tid))?.name;
+    return metaNm || (Number(tid) === 1 ? 'Alpha (队1)' : `Beta (队${tid})`);
+  };
+
+  // Update table header with actual team names
+  const hTr = document.createElement('tr');
+  const thRes = document.createElement('th');
+  thRes.textContent = '资源';
+  hTr.append(thRes);
+  for (const tid of tList) {
+    const thAmt = document.createElement('th');
+    thAmt.className = 'num team-col-sep';
+    thAmt.style.color = teamColor(Number(tid));
+    thAmt.textContent = `${teamLabel(tid)} 库存`;
+    const th5 = document.createElement('th');
+    th5.className = 'num';
+    th5.textContent = '5s 变化率';
+    const th60 = document.createElement('th');
+    th60.className = 'num';
+    th60.textContent = '60s 变化率';
+    hTr.append(thAmt, th5, th60);
+  }
+  headEl.replaceChildren(hTr);
+
+  const b5 = findWindowBase(history, curTick, 5);
+  const b60 = findWindowBase(history, curTick, 60);
+  if (winEl) {
+    const w5 = b5 ? `${b5.elapsed.toFixed(1)}s` : '采样中';
+    const w60 = b60 ? `${b60.elapsed.toFixed(1)}s` : '采样中';
+    winEl.textContent = `实测窗口 5s(${w5}) / 60s(${w60}) · 单位 个/秒`;
+  }
+
+  // Collect union of all item keys ever seen in either side's core
+  const seenKeys = new Set();
+  for (const tid of tList) {
+    const m = curByTeam[String(tid)] || {};
+    for (const k of Object.keys(m)) seenKeys.add(k);
+  }
+  if (history && history.length) {
+    // Check earliest, baseline, and latest points to catch depleted items
+    const probe = [history[0], b60?.pt, b5?.pt, history[history.length - 1]].filter(Boolean);
+    for (const pt of probe) {
+      for (const tid of tList) {
+        const m = (pt.byTeam && pt.byTeam[String(tid)]) || {};
+        for (const k of Object.keys(m)) seenKeys.add(k);
+      }
+    }
+  }
+  if (showAllVanilla) {
+    for (const k of CORE_ITEM_ORDER) seenKeys.add(k);
+  }
+
+  const ordered = [
+    ...CORE_ITEM_ORDER.filter(k => seenKeys.has(k)),
+    ...[...seenKeys].filter(k => !CORE_ITEM_ORDER.includes(k)).sort(),
+  ];
+
+  const colSpan = 1 + tList.length * 3;
+  if (!ordered.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = colSpan;
+    td.className = 'muted';
+    td.textContent = '当前核心暂无资源记录';
+    tr.append(td);
+    bodyEl.replaceChildren(tr);
+    footEl.replaceChildren();
+    return;
+  }
+
+  const totals = new Map();
+  for (const tid of tList) totals.set(String(tid), { cur: 0, v5: 0, v60: 0 });
+
+  const rows = ordered.map(itemKey => {
+    const tr = document.createElement('tr');
+    const tdName = document.createElement('td');
+    const wrap = document.createElement('span');
+    wrap.className = 'res-name';
+    const dot = document.createElement('span');
+    dot.className = 'res-dot';
+    dot.style.background = ITEM_COLORS[itemKey] || '#94a3b8';
+    const zh = ITEM_ZH[itemKey] || itemKey;
+    const lbl = document.createElement('span');
+    lbl.textContent = zh;
+    const en = document.createElement('span');
+    en.className = 'res-en mono';
+    en.textContent = itemKey;
+    wrap.append(dot, lbl, en);
+    tdName.append(wrap);
+    tr.append(tdName);
+
+    for (const tid of tList) {
+      const k = String(tid);
+      const curVal = Number((curByTeam[k] && curByTeam[k][itemKey]) || 0);
+      const v5 = Number((b5?.pt?.byTeam?.[k] && b5.pt.byTeam[k][itemKey]) || 0);
+      const v60 = Number((b60?.pt?.byTeam?.[k] && b60.pt.byTeam[k][itemKey]) || 0);
+      const tot = totals.get(k);
+      tot.cur += curVal;
+      tot.v5 += v5;
+      tot.v60 += v60;
+
+      const tdAmt = document.createElement('td');
+      tdAmt.className = 'num mono team-col-sep';
+      tdAmt.textContent = String(Math.round(curVal));
+      if (curVal === 0) tdAmt.classList.add('muted');
+
+      const td5 = document.createElement('td');
+      fmtRateCell(td5, curVal, v5, b5 ? b5.elapsed : null);
+
+      const td60 = document.createElement('td');
+      fmtRateCell(td60, curVal, v60, b60 ? b60.elapsed : null);
+
+      tr.append(tdAmt, td5, td60);
+    }
+    return tr;
+  });
+  bodyEl.replaceChildren(...rows);
+
+  // Summary total row
+  const fTr = document.createElement('tr');
+  const fName = document.createElement('td');
+  fName.textContent = `合计 (${ordered.length} 种)`;
+  fTr.append(fName);
+  for (const tid of tList) {
+    const tot = totals.get(String(tid));
+    const tdAmt = document.createElement('td');
+    tdAmt.className = 'num mono team-col-sep';
+    tdAmt.textContent = String(Math.round(tot.cur));
+    const td5 = document.createElement('td');
+    fmtRateCell(td5, tot.cur, tot.v5, b5 ? b5.elapsed : null);
+    const td60 = document.createElement('td');
+    fmtRateCell(td60, tot.cur, tot.v60, b60 ? b60.elapsed : null);
+    fTr.append(tdAmt, td5, td60);
+  }
+  footEl.replaceChildren(fTr);
+}
+
 function decodeRLE(arr, w, h) {
   const out = new Array(w * h).fill(null);
   let p = 0;
@@ -88,263 +1184,83 @@ function decodeRLE(arr, w, h) {
   return out;
 }
 
-// 地板配色：按名字哈希取一组稳定色，不需要知道具体是哪张图
-const FLOOR_PALETTE = ['#1b2530','#222c38','#1a2a24','#2a241c','#241f2c','#1f2b33','#2b2620','#182028'];
-const floorColorCache = new Map();
-function floorColor(name) {
-  if (floorColorCache.has(name)) return floorColorCache.get(name);
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-  const c = FLOOR_PALETTE[h % FLOOR_PALETTE.length];
-  floorColorCache.set(name, c);
-  return c;
-}
-const ORE_COLORS = { 'ore-copper':'#c98a42','ore-lead':'#8f86b4','ore-coal':'#5f6472',
-                     'ore-titanium':'#4fb0c6','ore-thorium':'#b06fa8','ore-scrap':'#7d8494',
-                     'ore-beryllium':'#5aa88a','ore-tungsten':'#7a6f9c',
-                     'ore-crystal-thorium':'#c07fd0','ore-wall-thorium':'#9a5f8a' };
+const BLOCK_SIZE_HINT = {
+  'core-shard': 3, 'core-foundation': 4, 'core-nucleus': 5,
+  'ground-factory': 3, 'mechanical-drill': 2, 'pneumatic-drill': 2,
+  'silicon-smelter': 2, 'graphite-press': 2,
+  'salvo': 2, 'copper-wall-large': 2, 'distributor': 2,
+};
 
-// ── 载入 ────────────────────────────────────────────────────────────────
-async function loadFile(file) {
-  $('sub').textContent = `读取 ${file.name}（${(file.size/1024/1024).toFixed(1)} MB）…`;
-  R = { meta: null, frames: [], events: [] };
-
-  const reader = file.stream().getReader();
-  const dec = new TextDecoder('utf-8');
-  let buf = '', lineNo = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (line) { lineNo++; handleLine(line, lineNo); }
+function drawBlockIcon(ctx, b, nm, s, x, y, wPx) {
+  const cx = x + wPx * 0.5, cy = y + wPx * 0.5;
+  ctx.strokeStyle = '#070c14C8';
+  ctx.lineWidth = Math.max(1, s * 0.12);
+  if (nm.startsWith('core')) {
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = Math.max(1.5, s * 0.16);
+    ctx.strokeRect(x + wPx * 0.14, y + wPx * 0.14, wPx * 0.72, wPx * 0.72);
+    ctx.beginPath();
+    ctx.moveTo(cx, y + wPx * 0.22); ctx.lineTo(x + wPx * 0.78, cy);
+    ctx.lineTo(cx, y + wPx * 0.78); ctx.lineTo(x + wPx * 0.22, cy);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (nm.includes('drill')) {
+    if (nm === 'pneumatic-drill') ctx.strokeStyle = '#7dd3fc';
+    ctx.beginPath();
+    ctx.moveTo(x + wPx * 0.2, y + wPx * 0.2); ctx.lineTo(x + wPx * 0.8, y + wPx * 0.8);
+    ctx.moveTo(x + wPx * 0.8, y + wPx * 0.2); ctx.lineTo(x + wPx * 0.2, y + wPx * 0.8);
+    ctx.stroke();
+  } else if (nm.includes('mender')) {
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = Math.max(1.5, s * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(cx, y + wPx * 0.18); ctx.lineTo(cx, y + wPx * 0.82);
+    ctx.moveTo(x + wPx * 0.18, cy); ctx.lineTo(x + wPx * 0.82, cy);
+    ctx.stroke();
+  } else if (nm === 'arc') {
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = Math.max(1.4, s * 0.15);
+    ctx.beginPath();
+    ctx.moveTo(cx + wPx * 0.1, y + wPx * 0.15);
+    ctx.lineTo(cx - wPx * 0.15, cy + wPx * 0.02);
+    ctx.lineTo(cx + wPx * 0.12, cy + wPx * 0.02);
+    ctx.lineTo(cx - wPx * 0.1, y + wPx * 0.85);
+    ctx.stroke();
+  } else if (nm === 'hail') {
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = Math.max(1.4, s * 0.15);
+    ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.3, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.12, 0, Math.PI * 2); ctx.fill();
+  } else if (nm.includes('wall')) {
+    ctx.strokeStyle = '#070c1488';
+    ctx.strokeRect(x + wPx * 0.18, y + wPx * 0.18, wPx * 0.64, wPx * 0.64);
+  } else if (nm.includes('router') || nm.includes('distributor') || nm.includes('junction')) {
+    ctx.beginPath();
+    ctx.moveTo(cx, y + wPx * 0.15); ctx.lineTo(cx, y + wPx * 0.85);
+    ctx.moveTo(x + wPx * 0.15, cy); ctx.lineTo(x + wPx * 0.85, cy);
+    ctx.stroke();
+  } else if (nm.includes('generator') || nm.includes('power') || nm.includes('solar')) {
+    ctx.strokeStyle = '#fde047';
+    ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.26, 0, Math.PI * 2); ctx.stroke();
+  } else if (nm.includes('duo') || nm.includes('turret') || nm.includes('scatter') || nm.includes('salvo')) {
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = Math.max(1.4, s * 0.14);
+    ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.3, 0, Math.PI * 2); ctx.stroke();
+    if (nm === 'salvo') {
+      ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.15, 0, Math.PI * 2); ctx.stroke();
+    }
+  } else if (nm.includes('smelter') || nm.includes('press') || nm.includes('kiln') || nm.includes('factory')) {
+    ctx.fillStyle = '#070c1488';
+    ctx.fillRect(x + wPx * 0.2, y + wPx * 0.2, wPx * 0.6, wPx * 0.6);
+    if (nm === 'ground-factory' && s >= 6 && b.config) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `700 ${Math.max(8, Math.round(wPx * 0.34))}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(b.config)[0].toUpperCase(), cx, cy + 0.5);
     }
   }
-  if (buf.trim()) handleLine(buf.trim(), ++lineNo);
-
-  finishLoad(file);
-}
-
-function handleLine(line, n) {
-  let j;
-  try { j = JSON.parse(line); } catch (e) { return; }
-  if (j.t === 'meta') {
-    R.meta = j;
-    // 地图只在 meta 里出现一次，立刻解码成扁平数组
-    const md = j.mapData || {};
-    const w = md.w || j.w || 0, h = md.h || j.h || 0;
-    map = {
-      w, h,
-      floor: decodeRLE(md.floors || [], w, h),
-      ore:   decodeRLE(md.ores   || [], w, h),
-      wall:  decodeRLE(md.walls  || [], w, h),
-    };
-    $('sub').textContent = `${j.map} ${w}×${h}`;
-  } else if (j.t === 'snap') {
-    R.frames.push(j);
-  } else if (j.t === 'ev') {
-    R.events.push(j);
-  }
-}
-
-function finishLoad(file) {
-  if (!R.frames.length) { $('sub').textContent = '这个文件里没有快照记录'; return; }
-
-  // 关键帧：每 CHECKPOINT_EVERY 个快照存一份建筑集合的完整副本。
-  // 我们的 builds 是增量，直接从头重放才能得到某一帧的状态；
-  // checkpoint 把「拖到任意位置」从 O(n) 降到 O(100)。
-  checkpoints = [];
-  const cur = new Map();
-  R.frames.forEach((f, i) => {
-    if (i % CHECKPOINT_EVERY === 0) checkpoints.push({ frame: i, snapshot: new Map(cur) });
-    applySnapTo(cur, f);
-  });
-
-  // 关键事件（用于「跳转」下拉）
-  const keys = new Set();
-  for (const ev of R.events) {
-    if (['blockPlace','blockDestroy','unitDestroy','unitCreate','coreDestroy','gameOver'].includes(ev.type)) keys.add(ev.tick);
-  }
-  R.keyTicks = [...keys].sort((a, b) => a - b);
-  R.keyToFrame = new Map();
-  R.keyTicks.forEach(tk => {
-    const i = R.frames.findIndex(f => f.tick >= tk);
-    if (i >= 0) R.keyToFrame.set(tk, i);
-  });
-
-  $('loader').style.display = 'none';
-  $('stage').style.display = '';
-  $('seek').max = R.frames.length - 1;
-  $('turn').textContent = `0 / ${R.frames.length - 1} 帧`;
-
-  const opts = $('keys');
-  opts.length = 1;
-  for (const tk of R.keyTicks.slice(0, 400)) {
-    const o = document.createElement('option');
-    o.value = R.keyToFrame.get(tk);
-    o.textContent = `tick ${tk} · ${R.events.filter(e => e.tick === tk).map(evText)[0] || ''}`;
-    opts.append(o);
-  }
-
-  updateStats(file);
-  go(0);
-  requestAnimationFrame(tick);
-}
-
-function applySnapTo(m, f) {
-  for (const b of (f.builds || [])) {
-    m.set(b.x * 100000 + b.y, b);
-  }
-  for (const [rx, ry] of (f.removed || [])) {
-    m.delete(rx * 100000 + ry);
-  }
-}
-
-// ── 跳到某一帧 ──────────────────────────────────────────────────────────
-function go(i) {
-  playing = false; $('play').textContent = '播放';
-  frameIdx = Math.max(0, Math.min(R.frames.length - 1, i));
-  // 从最近的 checkpoint 重放到目标帧
-  let cp = checkpoints[0];
-  for (const c of checkpoints) { if (c.frame <= frameIdx) cp = c; else break; }
-  buildings = new Map(cp.snapshot);
-  for (let k = cp.frame; k <= frameIdx; k++) applySnapTo(buildings, R.frames[k]);
-  render();
-}
-
-// ── 播放 ────────────────────────────────────────────────────────────────
-function tick(t) {
-  if (playing && t - lastTick >= 120 / +$('speed').value) {
-    lastTick = t;
-    if (frameIdx < R.frames.length - 1) {
-      frameIdx++;
-      let cp = checkpoints[0];
-      for (const c of checkpoints) { if (c.frame <= frameIdx) cp = c; else break; }
-      // 连续播放时用增量推进，不回退到 checkpoint
-      if (frameIdx - 1 !== cp.frame - 1 && frameIdx > 0) {
-        applySnapTo(buildings, R.frames[frameIdx]);
-      }
-      render();
-    } else { playing = false; $('play').textContent = '播放'; }
-  }
-  requestAnimationFrame(tick);
-}
-
-// ── 渲染 ────────────────────────────────────────────────────────────────
-function render() {
-  const f = R.frames[frameIdx];
-  if (!f || !map) return;
-
-  const zoomSel = $('zoom').value;
-  let s;
-  if (zoomSel === 'fit') {
-    const avail = cv.parentElement.clientWidth - 24;
-    s = Math.max(1, Math.floor(Math.min(avail / map.w, 520 / map.h)));
-  } else s = +zoomSel;
-
-  cv.width = map.w * s; cv.height = map.h * s;
-  g.fillStyle = '#0a0f16'; g.fillRect(0, 0, cv.width, cv.height);
-
-  // 1) 地板
-  for (let y = 0; y < map.h; y++) {
-    const row = y * map.w;
-    for (let x = 0; x < map.w; x++) {
-      const fl = map.floor[row + x];
-      if (fl == null) continue;
-      g.fillStyle = floorColor(fl);
-      g.fillRect(x * s, y * s, s, s);
-    }
-  }
-  // 2) 矿（比地板亮一点的小块，只在大格时画）
-  if (s >= 2) {
-    for (let y = 0; y < map.h; y++) {
-      const row = y * map.w;
-      for (let x = 0; x < map.w; x++) {
-        const o = map.ore[row + x];
-        if (!o) continue;
-        g.fillStyle = ORE_COLORS[o] || '#9aa4b2';
-        g.fillRect(x * s, y * s, s, s);
-      }
-    }
-  }
-  // 3) 岩壁
-  g.fillStyle = '#3a4658';
-  for (let y = 0; y < map.h; y++) {
-    const row = y * map.w;
-    for (let x = 0; x < map.w; x++) {
-      if (map.wall[row + x]) g.fillRect(x * s, y * s, s, s);
-    }
-  }
-  // 4) 网格
-  if ($('showGrid').checked && s >= 6) {
-    g.strokeStyle = '#ffffff10'; g.lineWidth = 1;
-    for (let x = 0; x <= map.w; x += 8) { g.beginPath(); g.moveTo(x*s,0); g.lineTo(x*s,cv.height); g.stroke(); }
-    for (let y = 0; y <= map.h; y += 8) { g.beginPath(); g.moveTo(0,y*s); g.lineTo(cv.width,y*s); g.stroke(); }
-  }
-  // 5) 建筑
-  const label = s >= 14;
-  for (const b of buildings.values()) {
-    g.globalAlpha = (focusTeam < 0 || b.team === focusTeam) ? 1 : 0.2;
-    g.fillStyle = teamColor(b.team);
-    g.fillRect(b.x * s, b.y * s, s, s);
-    if (b.rot != null && s >= 6) {          // 朝向：小三角
-      g.fillStyle = '#00000090';
-      const cx = (b.x + .5) * s, cy = (b.y + .5) * s, r = s * .3;
-      const a = [0, Math.PI/2, Math.PI, -Math.PI/2][b.rot & 3];
-      g.beginPath();
-      g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-      g.lineTo(cx + Math.cos(a + 2.5) * r * .7, cy + Math.sin(a + 2.5) * r * .7);
-      g.lineTo(cx + Math.cos(a - 2.5) * r * .7, cy + Math.sin(a - 2.5) * r * .7);
-      g.closePath(); g.fill();
-    }
-    if (label) {
-      g.fillStyle = '#0b111a'; g.font = `bold ${Math.max(8, s*.5)}px sans-serif`;
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText((b.block || '?')[0].toUpperCase(), (b.x + .5) * s, (b.y + .5) * s + 1);
-    }
-  }
-  // 6) 单位
-  for (const u of (f.units || [])) {
-    const t = u.team;
-    g.globalAlpha = (focusTeam < 0 || t === focusTeam) ? 1 : 0.25;
-    const cx = u.x / 8, cy = u.y / 8;
-    g.fillStyle = teamColor(t);
-    g.beginPath(); g.arc(cx * s, cy * s, Math.max(2.5, s * .45), 0, 7); g.fill();
-    g.strokeStyle = '#0b111a'; g.lineWidth = 1; g.stroke();
-    if (s >= 5) {
-      g.fillStyle = '#e6ecf5'; g.font = `${Math.max(8, s*.5)}px sans-serif`;
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText((u.type || '?')[0].toUpperCase(), cx * s, cy * s + 1);
-    }
-  }
-  g.globalAlpha = 1;
-
-  // 侧栏
-  $('turn').textContent = `${frameIdx} / ${R.frames.length - 1} 帧 · tick ${f.tick}`;
-  $('seek').value = frameIdx;
-
-  const counts = new Map();
-  for (const b of buildings.values()) counts.set(b.team, (counts.get(b.team) || 0) + 1);
-  const uc = new Map();
-  for (const u of (f.units || [])) uc.set(u.team, (uc.get(u.team) || 0) + 1);
-
-  const teams = [...new Set([...counts.keys(), ...uc.keys()])].sort((a, b) => a - b);
-  $('teams').replaceChildren(...teams.map(t => {
-    const d = document.createElement('div');
-    d.className = 'team' + (focusTeam === t ? ' on' : '');
-    d.onclick = () => { focusTeam = (focusTeam === t) ? -1 : t; render(); };
-    const nm = (R.meta?.teams || []).find(x => x.id === t)?.name || ('team ' + t);
-    d.innerHTML = `<span><span class="sw" style="background:${teamColor(t)}"></span>${nm}</span>`
-      + `<span class="muted">建筑 ${counts.get(t) || 0} · 单位 ${uc.get(t) || 0}</span>`;
-    return d;
-  }));
-
-  const evs = R.events.filter(e => Math.abs(e.tick - f.tick) <= 60);
-  $('events').textContent = evs.length
-    ? evs.map(e => `t${e.tick} ${evText(e)}`).join('\n') : '（这一帧附近没有事件）';
 }
 
 function evText(e) {
@@ -355,49 +1271,1704 @@ function evText(e) {
     case 'blockBreak':   return `T${e.team} 拆 ${d.block} @(${d.x},${d.y})`;
     case 'unitCreate':   return `T${e.team} 产出 ${d.type}`;
     case 'unitDestroy':  return `T${e.team} ${d.type} 阵亡`;
-    case 'coreDestroy':  return `T${e.team} 核心被摧毁`;
-    case 'gameOver':     return `对局结束`;
-    default:             return `${e.type} T${e.team} ${JSON.stringify(d)}`;
+    case 'coreDestroy':  return `★ T${e.team} 核心被彻底击破！`;
+    case 'resign':       return `T${e.team} 认输`;
+    case 'gameOver':     return `★ 对局结束（胜方 T${d.winner ?? '?'}）`;
+    default:             return `${e.type} T${e.team ?? ''}`.trim();
   }
 }
 
-function updateStats(file) {
-  const bytes = file ? file.size : 0;
-  let units = 0, builds = 0, removed = 0;
+function renderMapScene(ctx, canvas, mapObj, bldgIterable, unitsList, opts) {
+  const { s, showGrid, focusTeam, failedAcks, curTick, shots, powerLinks } = opts;
+  canvas.width = mapObj.w * s;
+  canvas.height = mapObj.h * s;
+  ctx.fillStyle = '#070c14';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (let y = 0; y < mapObj.h; y++) {
+    const row = y * mapObj.w;
+    for (let x = 0; x < mapObj.w; x++) {
+      const fl = mapObj.floor[row + x];
+      if (fl == null) continue;
+      ctx.fillStyle = floorColor(fl);
+      ctx.fillRect(x * s, y * s, s, s);
+    }
+  }
+  if (s >= 2) {
+    for (let y = 0; y < mapObj.h; y++) {
+      const row = y * mapObj.w;
+      for (let x = 0; x < mapObj.w; x++) {
+        const o = mapObj.ore[row + x];
+        if (!o) continue;
+        ctx.fillStyle = ORE_COLORS[o] || '#9aa4b2';
+        ctx.fillRect(x * s + 0.5, y * s + 0.5, Math.max(1, s - 1), Math.max(1, s - 1));
+      }
+    }
+  }
+  ctx.fillStyle = '#334155';
+  for (let y = 0; y < mapObj.h; y++) {
+    const row = y * mapObj.w;
+    for (let x = 0; x < mapObj.w; x++) {
+      if (mapObj.wall[row + x]) ctx.fillRect(x * s, y * s, s, s);
+    }
+  }
+  if (showGrid && s >= 6) {
+    ctx.strokeStyle = '#ffffff12';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= mapObj.w; x += 8) { ctx.beginPath(); ctx.moveTo(x * s, 0); ctx.lineTo(x * s, canvas.height); ctx.stroke(); }
+    for (let y = 0; y <= mapObj.h; y += 8) { ctx.beginPath(); ctx.moveTo(0, y * s); ctx.lineTo(canvas.width, y * s); ctx.stroke(); }
+  }
+
+  const POWER_NEED = new Set(['silicon-smelter', 'ground-factory', 'arc', 'mender']);
+
+  for (const b of bldgIterable) {
+    const nm = b.block || '';
+    const sz = Math.max(1, Number(b.size || BLOCK_SIZE_HINT[nm] || 1));
+    const o = Math.floor((sz - 1) / 2);
+    const bx = (b.x - o) * s;
+    const by = (b.y - o) * s;
+    const wPx = sz * s;
+    const isConst = Boolean(b.constructing);
+    ctx.globalAlpha = (focusTeam < 0 || b.team === focusTeam) ? (isConst ? 0.45 : 1) : 0.2;
+    ctx.fillStyle = teamColor(b.team);
+    ctx.fillRect(bx + 0.5, by + 0.5, Math.max(1, wPx - 1), Math.max(1, wPx - 1));
+    ctx.strokeStyle = isConst ? '#34d399CC' : '#070c14AA';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, by + 0.5, Math.max(1, wPx - 1), Math.max(1, wPx - 1));
+    if (s >= 4) drawBlockIcon(ctx, b, nm, s, bx, by, wPx);
+    if (isConst && s >= 4) {
+      const pr = Math.max(0.05, Math.min(1, Number(b.progress || 0)));
+      ctx.fillStyle = '#34d399EE';
+      ctx.fillRect(bx + 1, by + wPx - 3, (wPx - 2) * pr, 2);
+    }
+    if (b.rot != null && s >= 6 && sz === 1 && !nm.startsWith('core') && !nm.includes('wall') && !nm.includes('mender') && nm !== 'power-node') {
+      ctx.fillStyle = '#070c14AA';
+      const cx = bx + wPx * 0.5, cy = by + wPx * 0.5, r = s * 0.26;
+      const a = [0, Math.PI / 2, Math.PI, -Math.PI / 2][b.rot & 3];
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      ctx.lineTo(cx + Math.cos(a + 2.5) * r * 0.7, cy + Math.sin(a + 2.5) * r * 0.7);
+      ctx.lineTo(cx + Math.cos(a - 2.5) * r * 0.7, cy + Math.sin(a - 2.5) * r * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // 传送带 / 路由器 / 交叉器上流动的真实物料彩点
+    if (s >= 4 && (nm === 'conveyor' || nm === 'router' || nm === 'junction' || nm === 'distributor') && b.items) {
+      const itKeys = Object.keys(b.items).filter(k => Number(b.items[k] || 0) > 0);
+      if (itKeys.length) {
+        const itKey = itKeys[0];
+        const cx = bx + wPx * 0.5, cy = by + wPx * 0.5;
+        ctx.fillStyle = ITEM_COLORS[itKey] || '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(1.8, s * 0.26), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#070c14CC';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    }
+    // 需电建筑的通电/断电状态角标
+    if (s >= 5 && POWER_NEED.has(nm) && b.powered === false) {
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(bx + wPx - Math.max(2.5, s * 0.22), by + Math.max(2.5, s * 0.22), Math.max(1.8, s * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 建筑血条（受损或核心时绘制）
+    if (b.maxHealth && b.health != null && (b.health < b.maxHealth || nm.startsWith('core')) && s >= 5) {
+      const ratio = Math.max(0, Math.min(1, b.health / b.maxHealth));
+      const bw = Math.max(s * 0.85, wPx - 2);
+      ctx.fillStyle = '#070c14CC';
+      ctx.fillRect(bx + 1, by - 3, bw, 3);
+      ctx.fillStyle = ratio > 0.5 ? '#22c55e' : (ratio > 0.25 ? '#f59e0b' : '#ef4444');
+      ctx.fillRect(bx + 1, by - 3, bw * ratio, 3);
+    }
+  }
+
+  // 真实电力节点电网连线（带电亮黄，未带电暗灰虚线）
+  if (powerLinks && powerLinks.length) {
+    ctx.save();
+    for (const ln of powerLinks) {
+      const [x1, y1, x2, y2, team, isPow] = ln;
+      ctx.globalAlpha = (focusTeam < 0 || team === focusTeam) ? (isPow ? 0.72 : 0.35) : 0.12;
+      ctx.strokeStyle = isPow ? '#fde047' : '#94a3b8';
+      ctx.lineWidth = Math.max(1, s * 0.1);
+      ctx.setLineDash(isPow ? [] : [3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x1 * s, y1 * s);
+      ctx.lineTo(x2 * s, y2 * s);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 实时交火弹道、电弧、迫击炮溅射、治疗光束与自爆冲击波
+  if (shots && shots.length) {
+    ctx.globalAlpha = 1;
+    for (const sh of shots) {
+      const [x1, y1, x2, y2, team, kind] = sh;
+      const px1 = x1 * s, py1 = y1 * s, px2 = x2 * s, py2 = y2 * s;
+      ctx.save();
+      if (kind === 'blast') {
+        const grad = ctx.createRadialGradient(px1, py1, 1, px1, py1, s * 3.4);
+        grad.addColorStop(0, '#fef08aEE');
+        grad.addColorStop(0.45, '#f97316AA');
+        grad.addColorStop(1, '#ef444400');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px1, py1, s * 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(px1, py1, s * 2.2, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (kind === 'build') {
+        ctx.strokeStyle = '#34d399CC';
+        ctx.lineWidth = Math.max(1.3, s * 0.14);
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#6ee7b788';
+        ctx.beginPath(); ctx.arc(px2, py2, Math.max(1.8, s * 0.35), 0, Math.PI * 2); ctx.fill();
+      } else if (kind === 'heal') {
+        ctx.strokeStyle = '#4ade80CC';
+        ctx.lineWidth = Math.max(1.5, s * 0.16);
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+        ctx.fillStyle = '#4ade8044';
+        ctx.beginPath(); ctx.arc(px2, py2, s * 0.7, 0, Math.PI * 2); ctx.fill();
+      } else if (kind === 'arc') {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = Math.max(1.8, s * 0.18);
+        const mx = (px1 + px2) * 0.5 + (py2 - py1) * 0.12;
+        const my = (py1 + py2) * 0.5 - (px2 - px1) * 0.12;
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(mx, my); ctx.lineTo(px2, py2); ctx.stroke();
+      } else if (kind === 'artillery') {
+        ctx.strokeStyle = '#fb923cCC';
+        ctx.lineWidth = Math.max(1.6, s * 0.16);
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#fb923c44';
+        ctx.beginPath(); ctx.arc(px2, py2, s * 1.9, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else if (kind === 'laser') {
+        ctx.strokeStyle = team === 1 ? '#f9a8d4EE' : '#7dd3fcEE';
+        ctx.lineWidth = Math.max(1.6, s * 0.17);
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+      } else {
+        ctx.strokeStyle = team === 1 ? '#fda4afCC' : '#93c5fdCC';
+        ctx.lineWidth = Math.max(1.1, s * 0.11);
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  for (const u of (unitsList || [])) {
+    const t = u.team;
+    const ut = u.type || '?';
+    ctx.globalAlpha = (focusTeam < 0 || t === focusTeam) ? 1 : 0.25;
+    const cx = (u.x / 8) * s, cy = (u.y / 8) * s;
+    const rad = Math.max(3, s * (ut === 'nova' ? 0.52 : (ut === 'crawler' ? 0.44 : 0.46)));
+    ctx.fillStyle = teamColor(t);
+    ctx.beginPath();
+    if (ut === 'crawler') {
+      ctx.moveTo(cx, cy - rad); ctx.lineTo(cx + rad, cy);
+      ctx.lineTo(cx, cy + rad); ctx.lineTo(cx - rad, cy);
+      ctx.closePath();
+    } else {
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.strokeStyle = ut === 'nova' ? '#4ade80' : (ut === 'crawler' ? '#fb923c' : '#070c14');
+    ctx.lineWidth = ut === 'nova' || ut === 'crawler' ? 1.8 : 1.2;
+    ctx.stroke();
+    if (s >= 6) {
+      ctx.fillStyle = '#070c14';
+      ctx.font = `700 ${Math.max(8, Math.round(s * 0.46))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ut[0].toUpperCase(), cx, cy + 0.5);
+    }
+    if (u.maxHp && u.hp != null && u.hp < u.maxHp && s >= 5) {
+      const ratio = Math.max(0, Math.min(1, u.hp / u.maxHp));
+      const bw = Math.max(8, s * 0.9);
+      ctx.fillStyle = '#070c14CC';
+      ctx.fillRect(cx - bw / 2, cy - rad - 4, bw, 2.5);
+      ctx.fillStyle = ratio > 0.5 ? '#22c55e' : '#ef4444';
+      ctx.fillRect(cx - bw / 2, cy - rad - 4, bw * ratio, 2.5);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  if (failedAcks && failedAcks.length) {
+    const activeFails = failedAcks.filter(a => a.x != null && a.y != null && Math.abs(a.tick - curTick) <= 90);
+    for (const fa of activeFails) {
+      const px = fa.x * s, py = fa.y * s;
+      ctx.save();
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = Math.max(2, s * 0.16);
+      ctx.strokeRect(px - 1, py - 1, s + 2, s + 2);
+      ctx.beginPath();
+      ctx.moveTo(px + 2, py + 2); ctx.lineTo(px + s - 2, py + s - 2);
+      ctx.moveTo(px + s - 2, py + 2); ctx.lineTo(px + 2, py + s - 2);
+      ctx.stroke();
+      if (s >= 8) {
+        ctx.fillStyle = '#ef4444';
+        ctx.font = '700 10px monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`ERR ${fa.code}`, px, Math.max(10, py - 2));
+      }
+      ctx.restore();
+    }
+  }
+}
+
+// ── 视图切换 ────────────────────────────────────────────────────────────
+let activeView = 'live';
+function switchView(name) {
+  activeView = name;
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === name);
+  });
+  document.querySelectorAll('.view').forEach(sec => {
+    sec.classList.toggle('active', sec.id === 'view-' + name);
+  });
+  if (name === 'replay' && R && R.frames.length) {
+    render();
+  }
+}
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+// ── View 1 & 2: 天梯榜单 + 历史对局 ─────────────────────────────────────
+let arenaData = null;
+
+async function loadLeaderboard() {
+  try {
+    const resp = await fetch('/api/leaderboard');
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    arenaData = await resp.json();
+    renderLeaderboard(arenaData);
+    populateFilters(arenaData);
+    renderMatches();
+  } catch (e) {
+    $('lbSub').textContent = `无法读取天梯数据：${e.message}`;
+  }
+}
+
+function renderLeaderboard(data) {
+  const standings = data.standings || [];
+  const maps = data.maps || [];
+  const originLabel = data.origin === 'local-league' ? '本地联赛账本 (_work/arena/leaderboard.json)' : '内置演练赛季 (replay/samples/demo-season.json)';
+  $('lbTitle').textContent = `赛季 ${data.season || 'S1'} · 天梯榜单`;
+  $('lbSub').textContent = `数据源：${originLabel} · 含 Elo、APM、命令错误率与 P95 决策耗时`;
+  $('lbUpdated').textContent = data.updatedAt ? `更新于 ${data.updatedAt.replace('T', ' ').replace('Z', ' UTC')}` : '';
+
+  $('kpiContenders').textContent = String(standings.length || (data.contenders || []).length);
+  $('kpiMatches').textContent = String(data.validMatches ?? (data.matches || []).length);
+  if (standings.length) {
+    $('kpiTopElo').textContent = Number(standings[0].elo).toFixed(1);
+    $('kpiTopName').textContent = `${standings[0].name} (${standings[0].wins}胜 ${standings[0].losses}负)`;
+  } else {
+    $('kpiTopElo').textContent = '—';
+    $('kpiTopName').textContent = '尚无有效对局';
+  }
+  $('kpiMaps').textContent = `${maps.length} 张`;
+
+  // Standings table
+  const tbody = $('lbBody');
+  if (!standings.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 10;
+    td.className = 'muted';
+    td.textContent = '尚无天梯记录，可运行 python drive/arena-league.py --dry-simulate 生成赛季账本。';
+    tr.append(td);
+    tbody.replaceChildren(tr);
+  } else {
+    tbody.replaceChildren(...standings.map(row => {
+      const tr = document.createElement('tr');
+      const tdRank = document.createElement('td');
+      tdRank.className = `mono rank-num ${row.rank <= 3 ? 'rank-' + row.rank : ''}`;
+      tdRank.textContent = `#${row.rank}`;
+
+      const tdName = document.createElement('td');
+      const nm = document.createElement('div');
+      nm.className = 'contender-name';
+      nm.textContent = row.name || row.id;
+      const sub = document.createElement('div');
+      sub.className = 'contender-sub mono';
+      sub.textContent = `${row.id} · ${row.model || 'rule-based'} · ${row.author || 'builtin'}`;
+      tdName.append(nm, sub);
+
+      const tdKind = document.createElement('td');
+      tdKind.className = 'muted';
+      tdKind.textContent = row.kind === 'command' ? '外部进程' : '沙箱策略';
+
+      const tdWld = document.createElement('td');
+      tdWld.className = 'num';
+      tdWld.textContent = `${row.wins}-${row.losses}-${row.draws}`;
+
+      const tdWr = document.createElement('td');
+      tdWr.className = 'num';
+      tdWr.textContent = `${Number(row.winRate || 0).toFixed(1)}%`;
+
+      const tdElo = document.createElement('td');
+      tdElo.className = 'num';
+      tdElo.style.fontWeight = '700';
+      tdElo.textContent = Number(row.elo || 1500).toFixed(1);
+
+      const tdApm = document.createElement('td');
+      tdApm.className = 'num';
+      tdApm.textContent = Number(row.avgApm || 0).toFixed(1);
+
+      const tdErr = document.createElement('td');
+      tdErr.className = 'num ' + (Number(row.avgErrRate || 0) > 5 ? 'st-err' : '');
+      tdErr.textContent = `${Number(row.avgErrRate || 0).toFixed(2)}%`;
+
+      const tdP95 = document.createElement('td');
+      tdP95.className = 'num';
+      tdP95.textContent = `${Number(row.avgDecideP95Ms || 0).toFixed(1)} ms`;
+
+      const tdAct = document.createElement('td');
+      tdAct.className = 'num';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'link-btn';
+      btn.textContent = '看对局';
+      btn.onclick = () => {
+        $('filterContender').value = row.id;
+        renderMatches();
+        switchView('matches');
+      };
+      tdAct.append(btn);
+
+      tr.append(tdRank, tdName, tdKind, tdWld, tdWr, tdElo, tdApm, tdErr, tdP95, tdAct);
+      return tr;
+    }));
+  }
+
+  // H2H matrix
+  const h2hWrap = $('h2hWrap');
+  const ids = standings.map(s => s.id);
+  const h2h = data.h2h || {};
+  if (ids.length < 2) {
+    h2hWrap.textContent = '需要至少 2 名选手才能展示交锋矩阵。';
+  } else {
+    const tbl = document.createElement('table');
+    const thead = document.createElement('thead');
+    const htr = document.createElement('tr');
+    const corner = document.createElement('th');
+    corner.textContent = '选手';
+    htr.append(corner);
+    for (const cid of ids) {
+      const th = document.createElement('th');
+      th.className = 'h2h-cell mono';
+      th.textContent = cid.length > 10 ? cid.slice(0, 10) + '…' : cid;
+      th.title = cid;
+      htr.append(th);
+    }
+    thead.append(htr);
+    const tb = document.createElement('tbody');
+    for (const rId of ids) {
+      const tr = document.createElement('tr');
+      const th = document.createElement('td');
+      th.className = 'mono';
+      th.style.fontWeight = '600';
+      th.textContent = rId;
+      tr.append(th);
+      for (const cId of ids) {
+        const td = document.createElement('td');
+        td.className = 'h2h-cell';
+        if (rId === cId) {
+          td.classList.add('h2h-self');
+          td.textContent = '—';
+        } else {
+          const cell = (h2h[rId] && h2h[rId][cId]) || { w: 0, l: 0, d: 0 };
+          td.textContent = cell.d ? `${cell.w}-${cell.l}-${cell.d}` : `${cell.w}-${cell.l}`;
+          if (cell.w > cell.l) td.classList.add('h2h-pos');
+          else if (cell.l > cell.w) td.classList.add('h2h-neg');
+        }
+        tr.append(td);
+      }
+      tb.append(tr);
+    }
+    tbl.append(thead, tb);
+    h2hWrap.replaceChildren(tbl);
+  }
+
+  // Official maps table
+  $('mapsBody').replaceChildren(...maps.map(m => {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td');
+    const nm = document.createElement('div');
+    nm.className = 'contender-name';
+    nm.textContent = m.name || m.id;
+    const desc = document.createElement('div');
+    desc.className = 'contender-sub';
+    desc.textContent = m.description || '';
+    td1.append(nm, desc);
+
+    const td2 = document.createElement('td');
+    td2.className = 'mono muted';
+    td2.textContent = m.tier === 'official' ? '正式赛' : '演示';
+
+    const td3 = document.createElement('td');
+    td3.className = 'num';
+    td3.textContent = m.recommendedSeconds > 0 ? `${m.recommendedSeconds}s` : '无上限';
+
+    const td4 = document.createElement('td');
+    td4.className = 'num';
+    td4.textContent = `≥ ${Number(m.symmetryTarget || 90).toFixed(0)}%`;
+
+    tr.append(td1, td2, td3, td4);
+    return tr;
+  }));
+}
+
+function populateFilters(data) {
+  const contSel = $('filterContender');
+  const mapSel = $('filterMap');
+  const prevC = contSel.value, prevM = mapSel.value;
+  const contIds = [...new Set((data.standings || []).map(s => s.id))];
+  const mapIds = [...new Set((data.matches || []).map(m => m.map))];
+
+  contSel.length = 1;
+  for (const c of contIds) {
+    const o = document.createElement('option');
+    o.value = c; o.textContent = c;
+    contSel.append(o);
+  }
+  mapSel.length = 1;
+  for (const m of mapIds) {
+    const o = document.createElement('option');
+    o.value = m; o.textContent = m;
+    mapSel.append(o);
+  }
+  contSel.value = prevC;
+  mapSel.value = prevM;
+}
+
+function renderMatches() {
+  const list = (arenaData && arenaData.matches) || [];
+  const fc = $('filterContender').value;
+  const fm = $('filterMap').value;
+  const q = $('filterSearch').value.trim().toLowerCase();
+
+  const filtered = list.filter(m => {
+    const ca = m.alpha?.contender || '';
+    const cb = m.beta?.contender || '';
+    if (fc && ca !== fc && cb !== fc) return false;
+    if (fm && m.map !== fm) return false;
+    if (q) {
+      const hay = `${m.matchId || ''} ${m.map || ''} ${ca} ${cb} ${m.reason || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  $('matchCount').textContent = `${filtered.length} / ${list.length} 局`;
+  const tbody = $('matchesBody');
+  if (!filtered.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 9;
+    td.className = 'muted';
+    td.textContent = '没有符合筛选条件的对局。';
+    tr.append(td);
+    tbody.replaceChildren(tr);
+    return;
+  }
+
+  tbody.replaceChildren(...filtered.map(m => {
+    const tr = document.createElement('tr');
+    const a = m.alpha || {}, b = m.beta || {};
+    const tdId = document.createElement('td');
+    tdId.className = 'mono';
+    tdId.style.fontSize = '12px';
+    tdId.textContent = m.matchId || `${m.map}-s${m.seed}`;
+
+    const tdMap = document.createElement('td');
+    tdMap.className = 'mono';
+    tdMap.textContent = `${m.map} · s${m.seed}`;
+
+    const tdA = document.createElement('td');
+    tdA.className = 'mono';
+    if (m.winner === 'alpha') tdA.style.color = 'var(--ok)';
+    tdA.textContent = a.contender || 'alpha';
+
+    const tdB = document.createElement('td');
+    tdB.className = 'mono';
+    if (m.winner === 'beta') tdB.style.color = 'var(--ok)';
+    tdB.textContent = b.contender || 'beta';
+
+    const tdW = document.createElement('td');
+    const wName = m.winner_contender || (m.winner === 'alpha' ? a.contender : (m.winner === 'beta' ? b.contender : '平局'));
+    const rLabel = REASON_LABELS[m.reason] || m.reason || '';
+    tdW.textContent = `${wName} · ${rLabel}`;
+
+    const tdHp = document.createElement('td');
+    tdHp.className = 'num';
+    tdHp.textContent = `${Math.round(a.core_hp || 0)} / ${Math.round(b.core_hp || 0)}`;
+
+    const tdApm = document.createElement('td');
+    tdApm.className = 'num';
+    tdApm.textContent = `${Number(a.apm || 0).toFixed(0)} / ${Number(b.apm || 0).toFixed(0)}`;
+
+    const tdErr = document.createElement('td');
+    tdErr.className = 'num';
+    tdErr.textContent = `${Number(a.err_rate || 0).toFixed(1)}% / ${Number(b.err_rate || 0).toFixed(1)}%`;
+
+    const tdAct = document.createElement('td');
+    tdAct.className = 'num';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'link-btn';
+    btn.textContent = '查看回放';
+    btn.onclick = () => {
+      switchView('replay');
+      const recFile = m.recordingUrl || '/api/file?scope=samples&name=demo-match.jsonl';
+      const recLabel = m.recordingName || `${m.matchId || 'match'}.jsonl`;
+      const traceFile = m.traceUrl || '/api/file?scope=samples&name=demo-trace.jsonl';
+      loadFromUrl(recFile, recLabel, traceFile);
+    };
+    tdAct.append(btn);
+
+    tr.append(tdId, tdMap, tdA, tdB, tdW, tdHp, tdApm, tdErr, tdAct);
+    return tr;
+  }));
+}
+
+$('filterContender').onchange = renderMatches;
+$('filterMap').onchange = renderMatches;
+$('filterSearch').oninput = renderMatches;
+$('btnClearFilter').onclick = () => {
+  $('filterContender').value = '';
+  $('filterMap').value = '';
+  $('filterSearch').value = '';
+  renderMatches();
+};
+$('btnRefreshLb').onclick = loadLeaderboard;
+
+$('btnRunMatch').onclick = async () => {
+  const btn = $('btnRunMatch');
+  const st = $('runStatus');
+  const alpha = $('runAlpha').value;
+  const beta = $('runBeta').value;
+  const seed = parseInt($('runSeed').value, 10) || 1;
+  btn.disabled = true;
+  st.textContent = `正在运行 ${alpha} vs ${beta} (s${seed})…`;
+  try {
+    const resp = await fetch('/api/match/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alpha, beta, seed, seconds: 0 }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    const m = data.match;
+    const rLabel = REASON_LABELS[m.reason] || m.reason;
+    st.textContent = `完成：${m.winner_contender} 胜（${rLabel}，耗时 ${m.wallSecs}s）`;
+    await loadLeaderboard();
+    await refreshLibrary();
+    switchView('replay');
+    await loadFromUrl(m.recordingUrl, m.recordingName, m.traceUrl);
+    if (R && R.frames.length) {
+      playing = true;
+      $('play').textContent = '暂停';
+    }
+  } catch (e) {
+    st.textContent = `启动失败：${e.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// ── View 3: 实时观战（服务端权威 WebSocket /ws/live + 外部 7200 频道）───────
+const liveCv = $('liveBoard'), lg = liveCv.getContext('2d');
+let arenaLiveWs = null;
+let extLiveWs = null;
+let liveReconnectTimer = null;
+let liveScale = 12;
+let liveMode = 'arena'; // arena | external
+let liveState = {
+  status: 'idle',
+  map: null,
+  buildings: new Map(),
+  units: [],
+  shots: [],
+  powerLinks: [],
+  notes: {},
+  kills: { '1': 0, '2': 0 },
+  events: [],
+  tick: 0,
+  teamsMeta: [],
+  coreHistory: [],
+  viewers: 1,
+  summary: null,
+  config: null,
+};
+
+function applyLiveMeta(meta) {
+  if (!meta) return;
+  const md = meta.mapData || {};
+  const w = md.w || meta.w || 52;
+  const h = md.h || meta.h || 32;
+  liveState.map = {
+    w, h,
+    floor: decodeRLE(md.floors || [], w, h),
+    ore: decodeRLE(md.ores || [], w, h),
+    wall: decodeRLE(md.walls || [], w, h),
+  };
+  liveState.teamsMeta = meta.teams || [];
+}
+
+function renderLiveVerdict(summary) {
+  const box = $('liveVerdict');
+  if (!summary) {
+    box.style.display = 'none';
+    box.replaceChildren();
+    return;
+  }
+  const rLabel = REASON_LABELS[summary.reason] || summary.reason || '';
+  const winTxt = summary.winner === 'draw'
+    ? `平局（${rLabel}）`
+    : `${summary.winner_contender} 获胜（${rLabel}）`;
+  const a = summary.alpha || {}, b = summary.beta || {};
+
+  const info = document.createElement('div');
+  const title = document.createElement('div');
+  title.style.fontWeight = '700';
+  title.style.color = '#4ade80';
+  title.textContent = `对局结束 · ${winTxt} · 局内 ${summary.secs}s`;
+  const sub = document.createElement('div');
+  sub.className = 'mono muted';
+  sub.style.fontSize = '12px';
+  sub.textContent = `核心 HP ${Math.round(a.core_hp || 0)}/${Math.round(b.core_hp || 0)} · 击杀 ${a.kills || 0}/${b.kills || 0} · 错误率 ${a.err_rate || 0}%/${b.err_rate || 0}%`;
+  info.append(title, sub);
+
+  const actionsWrap = document.createElement('div');
+  actionsWrap.style.display = 'flex';
+  actionsWrap.style.gap = '8px';
+
+  const btnReplay = document.createElement('button');
+  btnReplay.type = 'button';
+  btnReplay.className = 'subtle';
+  btnReplay.textContent = '进入录像与轨迹复盘';
+  btnReplay.onclick = async () => {
+    switchView('replay');
+    await loadFromUrl(summary.recordingUrl, summary.recordingName, summary.traceUrl);
+  };
+
+  const btnRematch = document.createElement('button');
+  btnRematch.type = 'button';
+  btnRematch.className = 'primary';
+  btnRematch.textContent = '换种子再来一局';
+  btnRematch.onclick = () => {
+    const nextSeed = ((parseInt($('liveSeed').value, 10) || 1) % 99) + 1;
+    $('liveSeed').value = String(nextSeed);
+    startServerLiveMatch();
+  };
+
+  actionsWrap.append(btnReplay, btnRematch);
+  box.replaceChildren(info, actionsWrap);
+  box.style.display = '';
+}
+
+function renderLiveHud() {
+  if (liveState.map) {
+    const avail = Math.max(420, liveCv.parentElement.clientWidth - 12);
+    liveScale = Math.max(3, Math.floor(Math.min(avail / liveState.map.w, 500 / liveState.map.h)));
+    renderMapScene(lg, liveCv, liveState.map, liveState.buildings.values(), liveState.units, {
+      s: liveScale,
+      showGrid: $('liveGrid').checked,
+      focusTeam: -1,
+      failedAcks: [],
+      curTick: liveState.tick,
+      shots: liveState.shots || [],
+      powerLinks: liveState.powerLinks || [],
+    });
+  }
+
+  const secs = (liveState.tick / 60).toFixed(1);
+  $('liveClock').textContent = `局内 ${secs}s (t${liveState.tick}) · 建筑 ${liveState.buildings.size} · 单位 ${liveState.units.length}`;
+  $('liveViewers').textContent = `在线观战 ${liveState.viewers}`;
+  $('btnStopLive').style.display = (liveMode === 'arena' && liveState.status === 'running') ? '' : 'none';
+
+  const byTeam = new Map();
+  for (const tm of (liveState.teamsMeta || [])) {
+    byTeam.set(tm.id, { builds: 0, units: 0, combat: 0, coreHp: 0, coreMax: 1100, items: 0 });
+  }
+  for (const b of liveState.buildings.values()) {
+    let st = byTeam.get(b.team);
+    if (!st) { st = { builds: 0, units: 0, combat: 0, coreHp: 0, coreMax: 1100, items: 0 }; byTeam.set(b.team, st); }
+    st.builds += 1;
+    if ((b.block || '').startsWith('core')) {
+      st.coreHp += Number(b.health || 0);
+      st.coreMax = Math.max(st.coreMax, Number(b.maxHealth || 1100));
+      if (b.items) for (const v of Object.values(b.items)) st.items += Number(v || 0);
+    }
+  }
+  for (const u of liveState.units) {
+    let st = byTeam.get(u.team);
+    if (!st) { st = { builds: 0, units: 0, combat: 0, coreHp: 0, coreMax: 1100, items: 0 }; byTeam.set(u.team, st); }
+    st.units += 1;
+    if (u.type !== 'alpha') st.combat += 1;
+  }
+
+  const teamIds = [...byTeam.keys()].sort((a, b) => a - b);
+  if (teamIds.length) {
+    $('liveTeams').replaceChildren(...teamIds.map(t => {
+      const st = byTeam.get(t);
+      const card = document.createElement('div');
+      card.className = 'team-card';
+
+      const head = document.createElement('div');
+      head.className = 'team-head';
+      const left = document.createElement('span');
+      const sw = document.createElement('span');
+      sw.className = 'sw';
+      sw.style.background = teamColor(t);
+      const nm = (liveState.teamsMeta.find(x => x.id === t)?.name) || `Team ${t}`;
+      left.append(sw, document.createTextNode(nm));
+      const hpTxt = document.createElement('span');
+      hpTxt.className = 'mono';
+      hpTxt.textContent = st.coreHp > 0 ? `核心 ${Math.round(st.coreHp)}/${Math.round(st.coreMax)}` : '核心已毁';
+      if (st.coreHp <= 0) hpTxt.style.color = 'var(--err)';
+      head.append(left, hpTxt);
+
+      const track = document.createElement('div');
+      track.className = 'hp-track';
+      const fill = document.createElement('div');
+      fill.className = 'hp-fill';
+      fill.style.background = teamColor(t);
+      fill.style.width = `${Math.max(0, Math.min(100, (st.coreHp / Math.max(1, st.coreMax)) * 100))}%`;
+      track.append(fill);
+
+      const metrics = document.createElement('div');
+      metrics.className = 'team-metrics';
+      const kills = Number((liveState.kills && liveState.kills[String(t)]) || 0);
+      for (const [k, v] of [['建筑数', st.builds], ['作战兵力', st.combat], ['击杀数', kills]]) {
+        const box = document.createElement('div');
+        const stg = document.createElement('strong');
+        stg.textContent = String(v);
+        box.append(stg, document.createTextNode(k));
+        metrics.append(box);
+      }
+
+      card.append(head, track, metrics);
+
+      const note = liveState.notes && liveState.notes[String(t)];
+      if (note) {
+        const thought = document.createElement('div');
+        thought.className = 'ai-thought';
+        thought.style.borderLeftColor = teamColor(t);
+        thought.textContent = note;
+        card.append(thought);
+      }
+      return card;
+    }));
+  }
+
+  const evSlice = liveState.events.slice(-26).reverse();
+  $('liveEvCount').textContent = String(liveState.events.length);
+  $('liveEvents').textContent = evSlice.length
+    ? evSlice.map(e => `t${e.tick ?? liveState.tick} ${evText(e)}`).join('\n')
+    : '尚无事件';
+
+  const curCoreByTeam = collectCoreItemsByTeam(liveState.buildings.values());
+  renderCoreResourcesPanel(
+    { head: 'liveResHead', body: 'liveResBody', foot: 'liveResFoot', win: 'liveResWindow' },
+    liveState.coreHistory,
+    liveState.tick,
+    curCoreByTeam,
+    teamIds,
+    liveState.teamsMeta,
+    $('liveResShowAll').checked
+  );
+
+  renderLiveVerdict(liveState.summary);
+}
+
+function handleArenaLiveMessage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.viewers != null) liveState.viewers = Number(msg.viewers) || 1;
+
+  if (msg.t === 'live:init') {
+    liveState.status = msg.status || 'idle';
+    liveState.config = msg.config || null;
+    if (msg.config) {
+      if ($('liveAlpha').querySelector(`option[value="${msg.config.alpha}"]`)) $('liveAlpha').value = msg.config.alpha;
+      if ($('liveBeta').querySelector(`option[value="${msg.config.beta}"]`)) $('liveBeta').value = msg.config.beta;
+      if (msg.config.seed) $('liveSeed').value = String(msg.config.seed);
+    }
+    if (msg.meta) applyLiveMeta(msg.meta);
+    liveState.buildings = new Map();
+    for (const b of (msg.buildings || [])) liveState.buildings.set(b.x * 100000 + b.y, b);
+    liveState.units = msg.units || [];
+    liveState.shots = msg.shots || [];
+    liveState.powerLinks = msg.powerLinks || [];
+    liveState.notes = msg.notes || {};
+    liveState.kills = msg.kills || { '1': 0, '2': 0 };
+    liveState.events = msg.events || [];
+    liveState.tick = msg.tick || 0;
+    liveState.coreHistory = Array.isArray(msg.coreHistory) ? msg.coreHistory.slice() : [];
+    if (!liveState.coreHistory.length && liveState.buildings.size) {
+      liveState.coreHistory.push({ tick: liveState.tick, byTeam: collectCoreItemsByTeam(liveState.buildings.values()) });
+    }
+    liveState.summary = msg.summary || null;
+    if (liveState.status === 'running' && liveState.config) {
+      $('liveMeta').textContent = `直播中 · ${liveState.config.alpha} vs ${liveState.config.beta} (s${liveState.config.seed})`;
+    } else if (liveState.status === 'finished' && liveState.summary) {
+      $('liveMeta').textContent = `已完赛 · ${liveState.summary.winner_contender} 胜`;
+    } else {
+      $('liveMeta').textContent = '已连接 · 准备开赛';
+    }
+    renderLiveHud();
+  } else if (msg.t === 'live:started') {
+    liveState.status = 'running';
+    liveState.config = msg.config || null;
+    liveState.buildings = new Map();
+    liveState.units = [];
+    liveState.shots = [];
+    liveState.powerLinks = [];
+    liveState.notes = {};
+    liveState.kills = { '1': 0, '2': 0 };
+    liveState.events = [];
+    liveState.tick = 0;
+    liveState.coreHistory = [];
+    liveState.summary = null;
+    if (msg.config) {
+      $('liveMeta').textContent = `直播中 · ${msg.config.alpha} vs ${msg.config.beta} (s${msg.config.seed})`;
+    }
+    renderLiveHud();
+  } else if (msg.t === 'meta') {
+    applyLiveMeta(msg);
+    renderLiveHud();
+  } else if (msg.t === 'ev') {
+    liveState.events.push(msg);
+    if (liveState.events.length > 200) liveState.events = liveState.events.slice(-200);
+  } else if (msg.t === 'snap') {
+    liveState.status = 'running';
+    liveState.tick = msg.tick || 0;
+    for (const b of (msg.builds || [])) liveState.buildings.set(b.x * 100000 + b.y, b);
+    for (const [rx, ry] of (msg.removed || [])) liveState.buildings.delete(rx * 100000 + ry);
+    liveState.units = msg.units || [];
+    liveState.shots = msg.shots || [];
+    liveState.powerLinks = msg.powerLinks || [];
+    if (msg.notes) liveState.notes = msg.notes;
+    if (msg.kills) liveState.kills = msg.kills;
+    liveState.coreHistory.push({
+      tick: liveState.tick,
+      byTeam: collectCoreItemsByTeam(liveState.buildings.values()),
+    });
+    if (liveState.coreHistory.length > 480) liveState.coreHistory.shift();
+    renderLiveHud();
+  } else if (msg.t === 'summary') {
+    liveState.status = 'finished';
+    liveState.summary = msg.match || null;
+    liveState.shots = [];
+    const rLabel = REASON_LABELS[liveState.summary?.reason] || liveState.summary?.reason || '';
+    $('liveMeta').textContent = `已完赛 · ${liveState.summary?.winner_contender || 'draw'} (${rLabel})`;
+    renderLiveHud();
+    loadLeaderboard();
+    refreshLibrary();
+  } else if (msg.t === 'live:stopped') {
+    liveState.status = 'idle';
+    $('liveMeta').textContent = '直播已停止';
+    renderLiveHud();
+  } else if (msg.t === 'live:error') {
+    liveState.status = 'idle';
+    $('liveMeta').textContent = `对局异常：${msg.error || 'unknown'}`;
+    renderLiveHud();
+  } else if (msg.t === 'live:viewers') {
+    $('liveViewers').textContent = `在线观战 ${liveState.viewers}`;
+  }
+}
+
+function connectArenaLiveWs(autostart) {
+  if (extLiveWs) {
+    try { extLiveWs.close(); } catch {}
+    extLiveWs = null;
+  }
+  if (arenaLiveWs) {
+    try { arenaLiveWs.close(); } catch {}
+    arenaLiveWs = null;
+  }
+  if (liveReconnectTimer) {
+    clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = null;
+  }
+  liveMode = 'arena';
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = `${proto}//${location.host}/ws/live${autostart ? '?autostart=1' : ''}`;
+  $('liveMeta').textContent = '正在连接实时观战频道…';
+  try {
+    arenaLiveWs = new WebSocket(url);
+  } catch (e) {
+    $('liveMeta').textContent = `连接失败：${e.message}`;
+    return;
+  }
+  arenaLiveWs.onmessage = ev => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    handleArenaLiveMessage(msg);
+  };
+  arenaLiveWs.onclose = () => {
+    if (liveMode !== 'arena') return;
+    $('liveMeta').textContent = '实时频道已断开，正在重连…';
+    liveReconnectTimer = setTimeout(() => connectArenaLiveWs(false), 2000);
+  };
+}
+
+async function startServerLiveMatch() {
+  if (liveMode !== 'arena' || !arenaLiveWs || arenaLiveWs.readyState !== 1) {
+    connectArenaLiveWs(false);
+  }
+  const alpha = $('liveAlpha').value;
+  const beta = $('liveBeta').value;
+  const seed = parseInt($('liveSeed').value, 10) || 1;
+  const hz = parseFloat($('liveSpeed').value) || 8;
+  $('liveMeta').textContent = `正在启动 ${alpha} vs ${beta} (s${seed})…`;
+  try {
+    const resp = await fetch('/api/live/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alpha, beta, seed, hz }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  } catch (e) {
+    $('liveMeta').textContent = `启动失败：${e.message}`;
+  }
+}
+
+$('btnStartLive').onclick = startServerLiveMatch;
+$('btnStopLive').onclick = async () => {
+  await fetch('/api/live/stop', { method: 'POST' }).catch(() => {});
+};
+$('btnToggleExtWs').onclick = () => {
+  const bar = $('extWsBar');
+  bar.style.display = bar.style.display === 'none' ? '' : 'none';
+};
+
+// 外部 Mindustry 服务端 (7200) 直连支持
+$('btnWsConnect').onclick = () => {
+  if (arenaLiveWs) { try { arenaLiveWs.close(); } catch {} arenaLiveWs = null; }
+  if (extLiveWs) { try { extLiveWs.close(); } catch {} extLiveWs = null; }
+  liveMode = 'external';
+  liveState.coreHistory = [];
+  const baseUrl = $('wsUrl').value.trim();
+  const tok = $('wsToken').value.trim();
+  if (!baseUrl) return;
+  const fullUrl = tok ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(tok)}` : baseUrl;
+  $('liveMeta').textContent = '连接外部服务端中…';
+  try {
+    extLiveWs = new WebSocket(fullUrl);
+  } catch (e) {
+    $('liveMeta').textContent = `地址无效：${e.message}`;
+    return;
+  }
+  extLiveWs.onopen = () => {
+    $('liveMeta').textContent = '已连接外部 7200 · 10Hz';
+    $('btnWsDisconnect').style.display = '';
+    extLiveWs.send(JSON.stringify({
+      op: 'subscribe',
+      channels: ['state', 'units', 'buildings', 'rates', 'stalls', 'events'],
+      hz: 10,
+    }));
+  };
+  extLiveWs.onmessage = ev => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    const d = msg.data || msg;
+    if (msg.channel === 'state' || d.tick != null) {
+      if (d.tick != null) liveState.tick = d.tick;
+    }
+    if (msg.channel === 'buildings' || Array.isArray(d.buildings)) {
+      const next = new Map();
+      for (const b of (d.buildings || [])) next.set(b.x * 100000 + b.y, b);
+      liveState.buildings = next;
+      const lastPt = liveState.coreHistory[liveState.coreHistory.length - 1];
+      if (!lastPt || liveState.tick > lastPt.tick) {
+        liveState.coreHistory.push({
+          tick: liveState.tick,
+          byTeam: collectCoreItemsByTeam(next.values()),
+        });
+        if (liveState.coreHistory.length > 480) liveState.coreHistory.shift();
+      }
+      if (!liveState.map && next.size) {
+        let maxX = 40, maxY = 40;
+        for (const b of next.values()) { if (b.x + 8 > maxX) maxX = b.x + 8; if (b.y + 8 > maxY) maxY = b.y + 8; }
+        liveState.map = { w: maxX, h: maxY, floor: new Array(maxX * maxY).fill('stone'), ore: new Array(maxX * maxY).fill(null), wall: new Array(maxX * maxY).fill(null) };
+      }
+    }
+    if (msg.channel === 'units' || Array.isArray(d.units)) liveState.units = d.units || [];
+    if (msg.channel === 'events' && Array.isArray(d.events)) {
+      liveState.events.push(...d.events);
+      if (liveState.events.length > 200) liveState.events = liveState.events.slice(-200);
+    }
+    renderLiveHud();
+  };
+  extLiveWs.onerror = () => { $('liveMeta').textContent = '外部服务端 7200 连接失败'; };
+  extLiveWs.onclose = () => { $('btnWsDisconnect').style.display = 'none'; };
+};
+$('btnWsDisconnect').onclick = () => {
+  if (extLiveWs) { try { extLiveWs.close(); } catch {} extLiveWs = null; }
+  connectArenaLiveWs(false);
+};
+$('liveGrid').onchange = renderLiveHud;
+$('liveResShowAll').onchange = renderLiveHud;
+
+// 实时观战画布悬停探针
+liveCv.addEventListener('mousemove', e => {
+  if (!liveState.map) return;
+  const rect = liveCv.getBoundingClientRect();
+  const tx = Math.floor((e.clientX - rect.left) * (liveCv.width / rect.width) / liveScale);
+  const ty = Math.floor((e.clientY - rect.top) * (liveCv.height / rect.height) / liveScale);
+  if (tx < 0 || ty < 0 || tx >= liveState.map.w || ty >= liveState.map.h) { $('tip').style.display = 'none'; return; }
+  const idx = ty * liveState.map.w + tx;
+  const lines = [`(${tx}, ${ty}) · ${liveState.map.floor[idx] || '?'}`];
+  if (liveState.map.ore[idx]) lines.push(`矿脉: ${liveState.map.ore[idx]}`);
+  for (const b of liveState.buildings.values()) {
+    const sz = Math.max(1, Number(b.size || BLOCK_SIZE_HINT[b.block] || 1));
+    const o = Math.floor((sz - 1) / 2);
+    if (tx >= b.x - o && tx < b.x - o + sz && ty >= b.y - o && ty < b.y - o + sz) {
+      const cfg = b.config ? ` → 生产 ${b.config}` : '';
+      const pwr = ['silicon-smelter','ground-factory','combustion-generator','solar-panel','power-node','arc','mender'].includes(b.block)
+        ? (b.powered ? ' · 已通电' : ' · 未通电') : '';
+      lines.push(`建筑: ${b.block}${cfg} (T${b.team}) HP ${Math.round(b.health || 0)}/${Math.round(b.maxHealth || 0)}${pwr}`);
+      if (b.items && Object.keys(b.items).length > 0) {
+        lines.push(`库存: ${Object.entries(b.items).map(([k, v]) => `${k}:${v}`).join('  ')}`);
+      }
+      break;
+    }
+  }
+  const nearU = liveState.units.find(u => Math.hypot(u.x / 8 - tx - 0.5, u.y / 8 - ty - 0.5) <= 1.2);
+  if (nearU) {
+    lines.push(`单位: ${nearU.type} #${nearU.id} (T${nearU.team}) HP ${Math.round(nearU.hp || 0)}/${Math.round(nearU.maxHp || 0)}`);
+  }
+  const tipEl = $('tip');
+  tipEl.textContent = lines.join('\n');
+  tipEl.style.display = 'block';
+  tipEl.style.left = Math.min(window.innerWidth - 310, e.clientX + 14) + 'px';
+  tipEl.style.top = Math.min(window.innerHeight - 140, e.clientY + 14) + 'px';
+});
+liveCv.addEventListener('mouseleave', () => { $('tip').style.display = 'none'; });
+
+async function syncContenderSelects() {
+  try {
+    const resp = await fetch('/api/contenders');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const list = (data.contenders || []).filter(c => c.kind === 'strategy');
+    if (!list.length) return;
+    const fill = (selId, prefix, defVal) => {
+      const sel = $(selId);
+      if (!sel) return;
+      const cur = sel.value || defVal;
+      sel.replaceChildren(...list.map(c => {
+        const o = document.createElement('option');
+        o.value = c.id;
+        o.textContent = `${prefix}${c.name || c.id}`;
+        return o;
+      }));
+      sel.value = list.some(c => c.id === cur) ? cur : defVal;
+    };
+    fill('liveAlpha', 'Alpha · ', 'tactical_siege');
+    fill('liveBeta', 'Beta · ', 'fortress_counter');
+    fill('runAlpha', 'Alpha: ', 'tactical_siege');
+    fill('runBeta', 'Beta: ', 'fortress_counter');
+  } catch {}
+}
+
+// ── View 4: 录像回放与策略轨迹调试台 ────────────────────────────────────
+let R = null;
+let map = null;
+let buildings = new Map();
+let checkpoints = [];
+let timeline = [];
+let replayCoreHistory = [];
+let traceEvents = [];
+let failedAckList = [];
+let currentFileMeta = { name: '', size: 0 };
+let frameIdx = 0, playing = false, lastTick = 0, focusTeam = -1, lastScale = 4;
+let rafStarted = false;
+const CHECKPOINT_EVERY = 100;
+
+const cv = $('board'), g = cv.getContext('2d');
+const sparkCv = $('sparkline'), sg = sparkCv.getContext('2d');
+
+async function loadStream(readableStream, meta) {
+  currentFileMeta = meta;
+  const totalMB = (meta.size / 1024 / 1024).toFixed(2);
+  $('sub').textContent = `读取 ${meta.name}（${totalMB} MB）…`;
+  R = { meta: null, frames: [], events: [] };
+
+  const reader = readableStream.getReader();
+  const dec = new TextDecoder('utf-8');
+  let buf = '', lineNo = 0, readBytes = 0, lastYield = performance.now();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    readBytes += value.byteLength;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) { lineNo++; handleLine(line); }
+      if (lineNo % 250 === 0 && performance.now() - lastYield > 24) {
+        const pct = meta.size > 0 ? Math.min(99, Math.round(readBytes * 100 / meta.size)) : 0;
+        $('sub').textContent = `解析 ${meta.name} · ${pct}% · ${R.frames.length} 帧`;
+        await new Promise(r => setTimeout(r, 0));
+        lastYield = performance.now();
+      }
+    }
+  }
+  if (buf.trim()) handleLine(buf.trim());
+  finishLoad();
+}
+
+async function loadFile(file) {
+  const headText = await file.slice(0, 4096).text();
+  const firstLine = headText.split('\n').find(l => l.trim());
+  if (firstLine) {
+    try {
+      const j = JSON.parse(firstLine);
+      if (j.t !== 'meta' && j.t !== 'snap' && j.t !== 'ev' && (j.tick != null || j.ack || j.decisions != null)) {
+        await loadTraceText(await file.text(), file.name);
+        return;
+      }
+    } catch {}
+  }
+  await loadStream(file.stream(), { name: file.name, size: file.size });
+}
+
+async function loadFromUrl(url, name, traceUrl) {
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const size = Number(resp.headers.get('Content-Length') || 0);
+    await loadStream(resp.body, { name, size });
+    if (traceUrl) {
+      const tr = await fetch(traceUrl);
+      if (tr.ok) await loadTraceText(await tr.text(), traceUrl.split('name=').pop() || 'trace');
+    }
+  } catch (e) {
+    $('sub').textContent = `载入失败：${e.message}`;
+  }
+}
+
+async function loadTraceText(text) {
+  traceEvents = [];
+  failedAckList = [];
+  for (const raw of text.split('\n')) {
+    const s = raw.trim();
+    if (!s) continue;
+    let j;
+    try { j = JSON.parse(s); } catch { continue; }
+    if (j.tick == null) continue;
+    traceEvents.push(j);
+    if (j.ack && !j.ack.ok) {
+      const params = j.ack.action?.params || {};
+      const x = Number(params.x), y = Number(params.y);
+      failedAckList.push({
+        tick: j.tick,
+        x: Number.isFinite(x) ? x : null,
+        y: Number.isFinite(y) ? y : null,
+        block: params.block || '',
+        endpoint: j.ack.action?.endpoint || 'cmd',
+        code: j.ack.body?.code || j.ack.status || 0,
+        error: j.ack.body?.error || 'rejected',
+      });
+    }
+  }
+  traceEvents.sort((a, b) => a.tick - b.tick);
+  failedAckList.sort((a, b) => a.tick - b.tick);
+  $('traceSummary').textContent = `${traceEvents.length} 条 · 失败 ${failedAckList.length}`;
+  $('btnNextErr').style.display = failedAckList.length ? '' : 'none';
+  if (R && R.frames.length) render();
+}
+
+function handleLine(line) {
+  let j;
+  try { j = JSON.parse(line); } catch { return; }
+  if (j.t === 'meta') {
+    R.meta = j;
+    const md = j.mapData || {};
+    const w = md.w || j.w || 0, h = md.h || j.h || 0;
+    map = {
+      w, h,
+      floor: decodeRLE(md.floors || [], w, h),
+      ore:   decodeRLE(md.ores   || [], w, h),
+      wall:  decodeRLE(md.walls  || [], w, h),
+    };
+  } else if (j.t === 'snap') {
+    R.frames.push(j);
+  } else if (j.t === 'ev') {
+    R.events.push(j);
+  }
+}
+
+function applySnapTo(m, f) {
+  for (const b of (f.builds || [])) m.set(b.x * 100000 + b.y, b);
+  for (const [rx, ry] of (f.removed || [])) m.delete(rx * 100000 + ry);
+}
+
+function finishLoad() {
+  if (!R || !R.frames.length) {
+    $('sub').textContent = '文件中没有可用的快照帧';
+    return;
+  }
+
+  checkpoints = [];
+  timeline = [];
+  replayCoreHistory = [];
+  const cur = new Map();
+  R.frames.forEach((f, i) => {
+    if (i % CHECKPOINT_EVERY === 0) checkpoints.push({ frame: i, snapshot: new Map(cur) });
+    applySnapTo(cur, f);
+    const byTeam = new Map();
+    for (const b of cur.values()) {
+      let st = byTeam.get(b.team);
+      if (!st) { st = { items: 0, builds: 0 }; byTeam.set(b.team, st); }
+      st.builds += 1;
+      if ((b.block || '').startsWith('core') && b.items) {
+        for (const v of Object.values(b.items)) st.items += Number(v || 0);
+      }
+    }
+    timeline.push({ tick: f.tick, byTeam });
+    replayCoreHistory.push({ tick: f.tick, byTeam: collectCoreItemsByTeam(cur.values()) });
+  });
+
+  const keys = new Set();
+  for (const ev of R.events) {
+    if (['blockPlace','blockDestroy','unitDestroy','unitCreate','coreDestroy','resign','gameOver'].includes(ev.type)) {
+      keys.add(ev.tick);
+    }
+  }
+  R.keyTicks = [...keys].sort((a, b) => a - b);
+  R.keyToFrame = new Map();
+  R.keyTicks.forEach(tk => {
+    const idx = R.frames.findIndex(f => f.tick >= tk);
+    if (idx >= 0) R.keyToFrame.set(tk, idx);
+  });
+
+  const mapTitle = R.meta?.map || currentFileMeta.name;
+  $('sub').textContent = `${mapTitle} · ${map?.w || 0}×${map?.h || 0} · ${R.frames.length} 帧`;
+  $('loader').style.display = 'none';
+  $('stage').style.display = '';
+  $('btnReset').style.display = '';
+  $('seek').max = R.frames.length - 1;
+
+  const opts = $('keys');
+  opts.length = 1;
+  for (const tk of R.keyTicks.slice(0, 400)) {
+    const o = document.createElement('option');
+    o.value = R.keyToFrame.get(tk);
+    const firstEv = R.events.find(e => e.tick === tk);
+    o.textContent = `t${tk} · ${firstEv ? evText(firstEv) : ''}`;
+    opts.append(o);
+  }
+
+  updateStats();
+  go(0);
+  if (!rafStarted) { rafStarted = true; requestAnimationFrame(loop); }
+}
+
+function go(i) {
+  if (!R || !R.frames.length) return;
+  playing = false;
+  $('play').textContent = '播放';
+  frameIdx = Math.max(0, Math.min(R.frames.length - 1, i));
+  let cp = checkpoints[0];
+  for (const c of checkpoints) { if (c.frame <= frameIdx) cp = c; else break; }
+  buildings = new Map(cp.snapshot);
+  for (let k = cp.frame; k <= frameIdx; k++) applySnapTo(buildings, R.frames[k]);
+  render();
+}
+
+function loop(t) {
+  if (playing && R && t - lastTick >= 120 / +$('speed').value) {
+    lastTick = t;
+    if (frameIdx < R.frames.length - 1) {
+      frameIdx++;
+      applySnapTo(buildings, R.frames[frameIdx]);
+      render();
+    } else {
+      playing = false;
+      $('play').textContent = '播放';
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+function render() {
+  const f = R.frames[frameIdx];
+  if (!f || !map) return;
+
+  const zoomSel = $('zoom').value;
+  let s;
+  if (zoomSel === 'fit') {
+    const avail = Math.max(360, cv.parentElement.clientWidth - 12);
+    s = Math.max(2, Math.floor(Math.min(avail / map.w, 480 / map.h)));
+  } else s = +zoomSel;
+
+  lastScale = s;
+  renderMapScene(g, cv, map, buildings.values(), f.units || [], {
+    s,
+    showGrid: $('showGrid').checked,
+    focusTeam,
+    failedAcks: $('showAckMarks').checked ? failedAckList : [],
+    curTick: f.tick,
+    shots: f.shots || [],
+    powerLinks: f.powerLinks || [],
+  });
+
+  $('turn').textContent = `${frameIdx}/${R.frames.length - 1} · t${f.tick}`;
+  $('seek').value = frameIdx;
+
+  renderSidebar(f);
+  renderSparkline();
+  const rTeams = [...new Set([...(R.meta?.teams || []).map(x => x.id), ...[...buildings.values()].map(b => b.team)])].sort((a, b) => a - b);
+  renderCoreResourcesPanel(
+    { head: 'replayResHead', body: 'replayResBody', foot: 'replayResFoot', win: 'replayResWindow' },
+    replayCoreHistory.slice(0, frameIdx + 1),
+    f.tick,
+    collectCoreItemsByTeam(buildings.values()),
+    rTeams,
+    R.meta?.teams || [],
+    $('replayResShowAll').checked
+  );
+}
+
+function renderSidebar(f) {
+  const counts = new Map();
+  const coreItems = new Map();
+  for (const b of buildings.values()) {
+    counts.set(b.team, (counts.get(b.team) || 0) + 1);
+    if ((b.block || '').startsWith('core') && b.items) {
+      let sum = coreItems.get(b.team) || 0;
+      for (const v of Object.values(b.items)) sum += Number(v || 0);
+      coreItems.set(b.team, sum);
+    }
+  }
+  const uc = new Map();
+  for (const u of (f.units || [])) uc.set(u.team, (uc.get(u.team) || 0) + 1);
+
+  const teams = [...new Set([...counts.keys(), ...uc.keys()])].sort((a, b) => a - b);
+  $('teams').replaceChildren(...teams.map(t => {
+    const row = document.createElement('div');
+    row.className = 'team-row' + (focusTeam === t ? ' on' : '');
+    row.onclick = () => { focusTeam = (focusTeam === t) ? -1 : t; render(); };
+
+    const left = document.createElement('span');
+    const sw = document.createElement('span');
+    sw.className = 'sw';
+    sw.style.background = teamColor(t);
+    const nm = (R.meta?.teams || []).find(x => x.id === t)?.name || ('team ' + t);
+    left.append(sw, document.createTextNode(nm));
+
+    const right = document.createElement('span');
+    right.className = 'mono muted';
+    right.style.fontSize = '12px';
+    right.textContent = `建 ${counts.get(t) || 0} · 兵 ${uc.get(t) || 0} · 存 ${coreItems.get(t) || 0}`;
+
+    row.append(left, right);
+    return row;
+  }));
+
+  const tb = $('traceBox');
+  if (traceEvents.length) {
+    const latestNote = [...traceEvents].reverse().find(e => e.tick <= f.tick && e.note);
+    const near = traceEvents.filter(e => Math.abs(e.tick - f.tick) <= 60).slice(-12);
+    const nodes = [];
+    if (latestNote) {
+      const nDiv = document.createElement('div');
+      nDiv.className = 'trace-note';
+      nDiv.textContent = `[t${latestNote.tick}] ${latestNote.note}`;
+      nodes.push(nDiv);
+    }
+    if (!near.length) {
+      const empty = document.createElement('div');
+      empty.className = 'muted';
+      empty.textContent = '当前帧附近无动作或回执';
+      nodes.push(empty);
+    } else {
+      for (const e of near) {
+        const line = document.createElement('div');
+        line.className = 'trace-item mono';
+        const l = document.createElement('span');
+        const r = document.createElement('span');
+        if (e.ack) {
+          const ep = e.ack.action?.endpoint || 'cmd';
+          const ps = e.ack.action?.params || {};
+          const loc = (ps.x != null && ps.y != null) ? `(${ps.x},${ps.y})` : '';
+          l.textContent = `t${e.tick} ${ep} ${ps.block || ''} ${loc}`.trim();
+          if (e.ack.ok) {
+            r.className = 'st-ok';
+            r.textContent = 'OK';
+          } else {
+            r.className = 'st-err';
+            r.textContent = `ERR ${e.ack.body?.code || e.ack.status || ''}`;
+          }
+        } else if (e.acts && e.acts.length) {
+          l.textContent = `t${e.tick} 发令 ${e.acts.length} 条`;
+          r.className = 'muted';
+          r.textContent = e.acts.map(a => a.block || a.action || a.op).slice(0, 2).join(',');
+        } else {
+          continue;
+        }
+        line.append(l, r);
+        nodes.push(line);
+      }
+    }
+    tb.replaceChildren(...nodes);
+  }
+
+  const evs = R.events.filter(e => Math.abs(e.tick - f.tick) <= 60);
+  $('evCount').textContent = String(evs.length);
+  $('events').textContent = evs.length
+    ? evs.map(e => `t${e.tick} ${evText(e)}`).join('\n')
+    : '当前帧附近无事件';
+}
+
+function renderSparkline() {
+  if (!timeline.length) return;
+  const dpr = window.devicePixelRatio || 1;
+  const cw = Math.max(260, sparkCv.clientWidth || 400);
+  const ch = 76;
+  sparkCv.width = Math.round(cw * dpr);
+  sparkCv.height = Math.round(ch * dpr);
+  sg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sg.fillStyle = '#0a1019';
+  sg.fillRect(0, 0, cw, ch);
+
+  const teamSet = new Set();
+  let maxItems = 1, maxBuilds = 1;
+  for (const pt of timeline) {
+    for (const [t, st] of pt.byTeam.entries()) {
+      teamSet.add(t);
+      if (st.items > maxItems) maxItems = st.items;
+      if (st.builds > maxBuilds) maxBuilds = st.builds;
+    }
+  }
+  const teams = [...teamSet].sort((a, b) => a - b);
+  const n = timeline.length;
+  const padX = 6, padY = 8;
+  const xAt = i => padX + (n > 1 ? (i / (n - 1)) * (cw - padX * 2) : 0);
+
+  sg.strokeStyle = '#1b2738';
+  sg.lineWidth = 1;
+  sg.beginPath();
+  sg.moveTo(0, ch * 0.5); sg.lineTo(cw, ch * 0.5);
+  sg.stroke();
+
+  for (const t of teams) {
+    const col = teamColor(t);
+    sg.strokeStyle = col;
+    sg.lineWidth = 1.6;
+    sg.setLineDash([]);
+    sg.beginPath();
+    timeline.forEach((pt, i) => {
+      const val = pt.byTeam.get(t)?.items || 0;
+      const y = ch - padY - (val / maxItems) * (ch - padY * 2);
+      if (i === 0) sg.moveTo(xAt(i), y); else sg.lineTo(xAt(i), y);
+    });
+    sg.stroke();
+
+    sg.globalAlpha = 0.65;
+    sg.lineWidth = 1.1;
+    sg.setLineDash([4, 3]);
+    sg.beginPath();
+    timeline.forEach((pt, i) => {
+      const val = pt.byTeam.get(t)?.builds || 0;
+      const y = ch - padY - (val / maxBuilds) * (ch - padY * 2);
+      if (i === 0) sg.moveTo(xAt(i), y); else sg.lineTo(xAt(i), y);
+    });
+    sg.stroke();
+    sg.globalAlpha = 1;
+    sg.setLineDash([]);
+  }
+
+  const px = xAt(frameIdx);
+  sg.strokeStyle = '#e8eef6';
+  sg.lineWidth = 1.2;
+  sg.beginPath();
+  sg.moveTo(px, 0); sg.lineTo(px, ch);
+  sg.stroke();
+
+  const cur = timeline[frameIdx];
+  const parts = teams.map(t => {
+    const st = cur.byTeam.get(t) || { items: 0, builds: 0 };
+    return `T${t}: 存${st.items}/建${st.builds}`;
+  });
+  $('sparkReadout').textContent = parts.join('  ·  ');
+}
+
+function updateStats() {
+  let builds = 0, removed = 0;
   for (const f of R.frames) {
-    units += (f.units || []).length;
     builds += (f.builds || []).length;
     removed += (f.removed || []).length;
   }
-  const md = R.meta?.mapData;
-  const mdBytes = md ? JSON.stringify(md).length : 0;
-  $('stats').innerHTML = [
-    `文件 ${(bytes/1024/1024).toFixed(2)} MB`,
-    `快照 ${R.frames.length} 帧 · 事件 ${R.events.length} 条`,
-    `跨度 tick ${R.frames[0].tick} → ${R.frames[R.frames.length-1].tick}`,
-    `地图 ${(mdBytes/1024).toFixed(0)} KB（一次性）`,
-    `记录 建筑变更 ${builds} · 拆除 ${removed}`,
-    `关键帧 ${checkpoints.length} 份（每 ${CHECKPOINT_EVERY} 帧）`,
-  ].join('<br>');
+  const rows = [
+    ['文件', currentFileMeta.name || 'local'],
+    ['大小', `${(currentFileMeta.size / 1024).toFixed(1)} KB`],
+    ['快照 / 事件', `${R.frames.length} 帧 / ${R.events.length} 条`],
+    ['Tick 跨度', `${R.frames[0].tick} → ${R.frames[R.frames.length - 1].tick}`],
+    ['建筑增量 / 拆除', `${builds} / ${removed}`],
+    ['关键帧索引', `${checkpoints.length} 份`],
+  ];
+  const nodes = [];
+  for (const [k, v] of rows) {
+    const kd = document.createElement('div'); kd.className = 'stat-k'; kd.textContent = k;
+    const vd = document.createElement('div'); vd.className = 'stat-v'; vd.textContent = v;
+    nodes.push(kd, vd);
+  }
+  $('stats').replaceChildren(...nodes);
 }
 
-// ── 交互 ────────────────────────────────────────────────────────────────
-const drop = $('drop'), fileInput = $('file');
+async function refreshLibrary() {
+  try {
+    const resp = await fetch('/api/recordings');
+    if (!resp.ok) throw new Error('no api');
+    const data = await resp.json();
+    const recs = data.recordings || [];
+    const traces = data.traces || [];
+    $('libCount').textContent = `${recs.length} 份`;
+    if (!recs.length) {
+      $('recList').textContent = '未发现录像文件，请直接拖入本地 .jsonl';
+      return;
+    }
+    const demoTrace = traces.find(t => t.name === 'demo-trace.jsonl');
+    $('recList').replaceChildren(...recs.map(r => {
+      const row = document.createElement('div');
+      row.className = 'rec-row';
+      row.onclick = () => {
+        const pairTrace = (r.name === 'demo-match.jsonl' && demoTrace) ? demoTrace.url : null;
+        loadFromUrl(r.url, r.name, pairTrace);
+      };
+      const left = document.createElement('div');
+      left.style.minWidth = '0';
+      const nm = document.createElement('div');
+      nm.className = 'rec-name mono';
+      nm.textContent = r.name;
+      const meta = document.createElement('div');
+      meta.className = 'rec-meta';
+      meta.textContent = `${r.source} · ${(r.size / 1024).toFixed(1)} KB`;
+      left.append(nm, meta);
+      const act = document.createElement('span');
+      act.style.color = 'var(--accent)';
+      act.style.fontSize = '12px';
+      act.style.whiteSpace = 'nowrap';
+      act.textContent = '载入';
+      row.append(left, act);
+      return row;
+    }));
+  } catch {
+    $('libCount').textContent = '离线模式';
+    $('recList').textContent = '当前以静态文件打开，请直接拖入本地 .jsonl 文件。';
+  }
+}
+
+// ── 交互绑定 ────────────────────────────────────────────────────────────
+const drop = $('drop'), fileInput = $('file'), traceInput = $('traceFile');
+$('btnPick').onclick = e => { e.stopPropagation(); fileInput.click(); };
 drop.onclick = () => fileInput.click();
 fileInput.onchange = e => { if (e.target.files[0]) loadFile(e.target.files[0]); };
+$('btnLoadTrace').onclick = () => traceInput.click();
+traceInput.onchange = async e => {
+  const f = e.target.files[0];
+  if (f) await loadTraceText(await f.text(), f.name);
+};
+$('btnDemo').onclick = () => {
+  switchView('replay');
+  loadFromUrl('/api/file?scope=samples&name=demo-match.jsonl',
+              'demo-match.jsonl',
+              '/api/file?scope=samples&name=demo-trace.jsonl');
+};
+$('btnReset').onclick = () => {
+  playing = false;
+  $('play').textContent = '播放';
+  $('stage').style.display = 'none';
+  $('loader').style.display = '';
+  $('btnReset').style.display = 'none';
+  $('sub').textContent = '选择录像文件，或点右上角一键载入内置 PvP 示例';
+};
+$('btnNextErr').onclick = () => {
+  if (!R || !failedAckList.length) return;
+  const curTick = R.frames[frameIdx].tick;
+  const nxt = failedAckList.find(a => a.tick > curTick) || failedAckList[0];
+  const idx = R.frames.findIndex(f => f.tick >= nxt.tick);
+  if (idx >= 0) go(idx);
+};
+
 ['dragenter','dragover'].forEach(k => drop.addEventListener(k, e => {
-  e.preventDefault(); drop.classList.add('hot'); }));
+  e.preventDefault(); drop.classList.add('hot');
+}));
 ['dragleave','drop'].forEach(k => drop.addEventListener(k, e => {
-  e.preventDefault(); drop.classList.remove('hot'); }));
+  e.preventDefault(); drop.classList.remove('hot');
+}));
 drop.addEventListener('drop', e => {
   const f = e.dataTransfer?.files?.[0];
   if (f) loadFile(f);
 });
 
+function seekSpark(e) {
+  if (!timeline.length) return;
+  const rect = sparkCv.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  go(Math.round(ratio * (timeline.length - 1)));
+}
+let draggingSpark = false;
+sparkCv.addEventListener('mousedown', e => { draggingSpark = true; seekSpark(e); });
+addEventListener('mousemove', e => { if (draggingSpark) seekSpark(e); });
+addEventListener('mouseup', () => { draggingSpark = false; });
+
+const tip = $('tip');
+cv.addEventListener('mousemove', e => {
+  if (!map || !R) return;
+  const rect = cv.getBoundingClientRect();
+  const tx = Math.floor((e.clientX - rect.left) * (cv.width / rect.width) / lastScale);
+  const ty = Math.floor((e.clientY - rect.top) * (cv.height / rect.height) / lastScale);
+  if (tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) { tip.style.display = 'none'; return; }
+  const idx = ty * map.w + tx;
+  const lines = [`(${tx}, ${ty}) · ${map.floor[idx] || '?'}`];
+  if (map.ore[idx]) lines.push(`矿脉: ${map.ore[idx]}`);
+  if (map.wall[idx]) lines.push(`岩壁: ${map.wall[idx]}`);
+  const b = buildings.get(tx * 100000 + ty);
+  if (b) {
+    const dir = ['东','南','西','北'][b.rot & 3] || '?';
+    lines.push(`建筑: ${b.block} (T${b.team}) HP ${Math.round(b.health || 0)} 朝向 ${dir}`);
+    if (b.items && Object.keys(b.items).length > 0) {
+      const itStr = Object.entries(b.items).map(([k, v]) => `${k}:${v}`).join('  ');
+      lines.push(`库存: ${itStr}`);
+    }
+  }
+  const f = R.frames[frameIdx];
+  const fa = failedAckList.find(a => a.x === tx && a.y === ty && Math.abs(a.tick - f.tick) <= 90);
+  if (fa) lines.push(`命令被拒 [t${fa.tick}]: ${fa.endpoint} ${fa.block} → code ${fa.code} (${fa.error})`);
+  tip.textContent = lines.join('\n');
+  tip.style.display = 'block';
+  tip.style.left = Math.min(window.innerWidth - 310, e.clientX + 14) + 'px';
+  tip.style.top = Math.min(window.innerHeight - 140, e.clientY + 14) + 'px';
+});
+cv.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+
 $('play').onclick = () => {
   if (!R) return;
   if (frameIdx >= R.frames.length - 1) go(0);
-  playing = !playing; $('play').textContent = playing ? '暂停' : '播放';
+  playing = !playing;
+  $('play').textContent = playing ? '暂停' : '播放';
 };
 $('prev').onclick = () => go(frameIdx - 1);
 $('next').onclick = () => go(frameIdx + 1);
@@ -405,10 +2976,19 @@ $('seek').oninput = e => go(+e.target.value);
 $('keys').onchange = e => { if (e.target.value !== '') go(+e.target.value); };
 $('zoom').onchange = render;
 $('showGrid').onchange = render;
+$('showAckMarks').onchange = render;
+$('replayResShowAll').onchange = render;
+
 addEventListener('keydown', e => {
+  if (activeView !== 'replay') return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key === 'ArrowRight') go(frameIdx + 1);
   if (e.key === 'ArrowLeft') go(frameIdx - 1);
   if (e.key === ' ') { e.preventDefault(); $('play').click(); }
 });
+
+syncContenderSelects();
+loadLeaderboard();
+refreshLibrary();
+connectArenaLiveWs(true);
 </script></body></html>

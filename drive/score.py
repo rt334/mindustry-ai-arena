@@ -51,8 +51,22 @@ ADMIN_FILE = ROOT / "server-run" / "admin-token.txt"
 CONFIG = ROOT / "server-run" / "config" / "ai-arena.json"
 
 TARGET_ITEM = "silicon"          # 这一局的目标物品
-TARGET_RATE = 5.0                # 门槛：净产出必须 ≥ 这个值，否则 0 分
+TARGET_RATE = 5.0                # 瞬时口径门槛：净产率必须 ≥ 这个值，否则效率分记 0
+TARGET_CUMULATIVE = 600          # 累计口径门槛（C2 / §15.5#2）：全期累计产出必须 ≥ 这个值
 TEAM_NAME = {"1": "alpha", "2": "beta", "100": "sharded", "101": "crux"}
+
+
+def compute_score(metric: float, blocks: int, held_sum: float, threshold: float) -> dict:
+    """§15.5 三段公式（纯函数，便于离线测试）：
+    1. 门槛与排名分开：未过 `threshold` 时效率分记 0（防「省到不出货」投机）。
+    2. 效率分 = metric / blocks。
+    3. 警报罚分 = Σ heldSeconds / 60，无论是否达标一律照扣（可扣成负分）。
+    """
+    eff = (metric / blocks) if (isinstance(metric, (int, float)) and blocks > 0) else 0.0
+    meets = isinstance(metric, (int, float)) and metric >= threshold
+    penalty = held_sum / 60.0
+    score = (eff * 100.0 if meets else 0.0) - penalty
+    return {"efficiency": eff, "meets": meets, "penalty": penalty, "score": score}
 
 
 def get(base: str, agent: str, token: str, action: str, params: str = "", timeout=10.0):
@@ -82,12 +96,7 @@ def load_admin() -> str | None:
 
 
 def stalls_of(base: str, agent: str, token: str):
-    """该队当前的警报：`(条数, Σ heldSeconds, 按 kind 分类)`。
-
-    **`heldSeconds` 是「这条警报已经挂了多久」**（引擎侧算的：异常出现开始计时、
-    类型变化时重置、方块恢复正常就不再报）—— 所以它天然是「放任不管的时长」的度量，
-    不需要去猜它有没有「处理」，也就没法投机：**不处理就一直在涨**。
-    """
+    """该队当前的警报：`(条数, Σ heldSeconds, 按 kind 分类)`。"""
     d = get(base, agent, token, "stalls")
     arr = (d.get("data") or {}).get("stalls") or []
     held = 0.0
@@ -102,11 +111,22 @@ def stalls_of(base: str, agent: str, token: str):
     return len(arr), held, kinds
 
 
-def board(base: str, admin: str, window: float) -> list[dict]:
+def core_stock_of(teamb: list[dict], tid: int, item_name: str) -> int:
+    total = 0
+    for b in teamb:
+        if b.get("team") == tid and str(b.get("block", "")).startswith("core"):
+            total += int((b.get("items") or {}).get(item_name, 0))
+    return total
+
+
+def board(base: str, admin: str, window: float, mode: str = "cumulative",
+          baseline: dict | None = None, target_item: str = TARGET_ITEM,
+          target_rate: float = TARGET_RATE, target_cum: float = TARGET_CUMULATIVE) -> list[dict]:
     """裁判视角：一次拿全部队伍的分。
 
-    用 referee 的 `view=all` —— 那会进审计（`privileged:true`），这是**维护者**在
-    核账，不是参赛方在读，属于组织者特权，见 CONDITIONS 事故记录第 6 条。
+    `mode="cumulative"`（C2 / §15.5#2）：按「当前核心库存 − 基线库存」的累计产出打分，
+    让「先跑通产线、再逐步优化」严格占优于「长时间 0 产出最后冲刺」；
+    `mode="rate"`：按 `/rates?window=` 瞬时窗口净产率打分。
     """
     st = get(base, "referee", admin, "state", "view=all")
     if not st.get("ok"):
@@ -115,17 +135,6 @@ def board(base: str, admin: str, window: float) -> list[dict]:
     tick = data.get("tick")
 
     rows = []
-    for team_id in data.get("teams", []) or []:
-        pass  # 结构未知时不猜；下面用 units/buildings 的实际返回驱动
-
-    bs = (get(base, "referee", admin, "buildings", "view=all").get("data") or {}).get("buildings") or []
-    by_team: dict = {}
-    for b in bs:
-        t = b.get("team")
-        by_team.setdefault(t, 0)
-        by_team[t] += 1
-
-    # /rates 是**按调用方自己的队**算的 —— 裁判没有队，所以逐个 agent 代问
     agents = []
     if CONFIG.exists():
         cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
@@ -141,66 +150,80 @@ def board(base: str, admin: str, window: float) -> list[dict]:
             continue
         r = get(base, aid, tok, "rates", f"window={window}")
         core = ((r.get("data") or {}).get("core") or {})
-        # `/rates` 的 `core` **只列 `delta != 0` 的物品**（API.md 有记）——
-        # 所以「没有这个条目」= 「这一窗口内它没变」= **0**，不是「读不到」。
-        # 不区分这两者时，「还没开始产」和「接口坏了」在输出里长得一模一样。
-        item = core.get(TARGET_ITEM) or {}
-        per_sec = item.get("perSecond", 0.0)
+        item = core.get(target_item) or {}
+        per_sec = float(item.get("perSecond", 0.0) or 0.0)
         teamb = (get(base, aid, tok, "buildings").get("data") or {}).get("buildings") or []
         blocks = len([b for b in teamb if b.get("team") == tid])
+        stock = core_stock_of(teamb, tid, target_item)
 
-        # 警报：默认 `view=own`，拿到的就是它自己队该管的那些
+        if baseline is not None:
+            if aid not in baseline:
+                baseline[aid] = {"stock": stock, "tick": tick or 0}
+            cum_produced = max(0, stock - int(baseline[aid]["stock"]))
+            elapsed_s = max(1.0, ((tick or 0) - int(baseline[aid]["tick"])) / 60.0)
+        else:
+            cum_produced = stock
+            elapsed_s = max(1.0, (tick or 60) / 60.0)
+
         n_stalls, held_sum, kinds = stalls_of(base, aid, tok)
 
-        eff = (per_sec / blocks) if (isinstance(per_sec, (int, float)) and blocks > 0) else 0.0
-        # **门槛与排名分开**（LESSONS §3.5 的规矩一）：不达标的**效率分记 0**，
-        # 否则「省到不出货」是公式允许的合法解 —— 上一版就是这么翻车的。
-        # 注意门槛挡的是**奖励**，不是**惩罚** —— 罚分照扣，见下。
-        meets = isinstance(per_sec, (int, float)) and per_sec >= TARGET_RATE
-        penalty = held_sum / 60.0                          # 单位：分钟·条
-        # 未达标时**效率分记 0**（不给「省到不出货」任何奖励 —— 那是上一版翻车的地方），
-        # 但**罚分照扣、可以扣成负分**。
-        # 第一版写的是「不达标就整个 0 分」，实测发现那等于把罚分也一起免了 ——
-        # 而有警报的阶段**恰好就是没达标的阶段**（有警报 ⇒ 产线有问题 ⇒ 产率低），
-        # 于是「有警报不处理」永远没有代价。门槛挡的是**奖励**，不该挡**惩罚**。
-        score = (eff * 100.0 if meets else 0.0) - penalty
+        if mode == "cumulative":
+            # 累计口径：平均产率或累计产量过门槛，效率按 累计产出 ÷ 方块数 ÷ 100 归一
+            calc = compute_score(float(cum_produced) / 100.0, blocks, held_sum, target_cum / 100.0)
+            metric_val = float(cum_produced)
+        else:
+            calc = compute_score(per_sec, blocks, held_sum, target_rate)
+            metric_val = per_sec
+
         rows.append({"agent": aid, "team": tid,
                      "teamName": TEAM_NAME.get(str(tid), d2.get("teamName") or str(tid)),
-                     "perSecond": per_sec, "blocks": blocks,
-                     "stock": item.get("end"), "efficiency": eff,
+                     "mode": mode, "metric": metric_val,
+                     "perSecond": per_sec, "cumulative": cum_produced,
+                     "avgPerSecond": round(cum_produced / elapsed_s, 3),
+                     "blocks": blocks, "stock": stock,
+                     "efficiency": calc["efficiency"],
                      "stalls": n_stalls, "heldSeconds": held_sum,
-                     "penalty": penalty, "meets": meets, "score": score,
+                     "penalty": calc["penalty"], "meets": calc["meets"], "score": calc["score"],
                      "kinds": kinds, "tick": tick})
     return rows
 
 
-def show(rows: list[dict], window: float) -> None:
+def show(rows: list[dict], window: float, mode: str = "cumulative",
+         target_item: str = TARGET_ITEM, target_rate: float = TARGET_RATE,
+         target_cum: float = TARGET_CUMULATIVE) -> None:
     ts = time.strftime("%H:%M:%S")
     if not rows:
         print(f"[{ts}] 算不出分 —— 服务器在跑吗？状态是不是 playing？")
         return
-    print(f"[{ts}]  目标 {TARGET_ITEM} ≥ {TARGET_RATE}/s（门槛） · /rates 窗口 {window}s")
+    if mode == "cumulative":
+        print(f"[{ts}]  口径=累计产出（C2） · 目标 {target_item} ≥ {target_cum:g}（门槛） · /rates 窗口 {window}s")
+    else:
+        print(f"[{ts}]  口径=瞬时产率 · 目标 {target_item} ≥ {target_rate}/s（门槛） · /rates 窗口 {window}s")
     for r in rows:
         ps, eff = r["perSecond"], r["efficiency"]
         ps_s = f"{ps:+.2f}/s" if isinstance(ps, (int, float)) else "  n/a "
         gate = "达标" if r["meets"] else "不达标"
         kinds = " ".join(f"{k}×{v}" for k, v in sorted(r["kinds"].items())) or "—"
-        print(f"    {r['agent']:6s} team={r['team']:<3} 净产率 {ps_s:>9s} [{gate}]  "
-              f"方块 {r['blocks']:>4d}  效率 {eff:.5f}")
+        print(f"    {r['agent']:6s} team={r['team']:<3} 累计 {r['cumulative']:>5d} (均 {r['avgPerSecond']:.2f}/s)"
+              f"  瞬时 {ps_s:>9s} [{gate}]  方块 {r['blocks']:>4d}  效率 {eff:.5f}")
         print(f"           警报 {r['stalls']:>3d} 条 / 累计挂机 {r['heldSeconds']:>8.1f}s"
               f" → 罚分 {r['penalty']:>7.2f}")
         print(f"           警报明细 {kinds}")
         print(f"           总分 {r['score']:>7.2f}"
               + ("" if r["meets"] else "   （未过门槛：效率分记 0，但罚分照扣）"))
-    print(f"    总分 = 效率分×100 − 警报罚分(ΣheldSeconds÷60)；"
-          f"未达 {TARGET_RATE}/s 时效率分记 0、**罚分照扣（可为负）**")
+    print("    总分 = 效率分×100 − 警报罚分(ΣheldSeconds÷60)；未过门槛时效率分记 0、**罚分照扣（可为负）**")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="打分制：效率分 = 净产率 ÷ 方块数")
+    ap = argparse.ArgumentParser(description="打分制：支持累计产出（C2）与瞬时产率两种口径")
     ap.add_argument("--base", default="http://127.0.0.1:7199")
     ap.add_argument("--agent", help="只算某一个（默认两个都算）")
     ap.add_argument("--all", action="store_true", help="两个队都算（默认）")
+    ap.add_argument("--mode", default="cumulative", choices=("cumulative", "rate"),
+                    help="打分口径：cumulative=累计产出（默认，C2），rate=瞬时产率窗口")
+    ap.add_argument("--item", default=TARGET_ITEM, help="目标物品（默认 silicon）")
+    ap.add_argument("--target-rate", type=float, default=TARGET_RATE)
+    ap.add_argument("--target-cum", type=float, default=TARGET_CUMULATIVE)
     ap.add_argument("--window", type=float, default=30.0, help="/rates 回看窗口秒数")
     ap.add_argument("--watch", type=float, help="每 N 秒算一次，直到 Ctrl+C")
     args = ap.parse_args()
@@ -218,11 +241,15 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
+    baseline: dict = {}
     while True:
-        rows = board(args.base, admin, args.window)
+        rows = board(args.base, admin, args.window, mode=args.mode,
+                     baseline=baseline, target_item=args.item,
+                     target_rate=args.target_rate, target_cum=args.target_cum)
         if args.agent:
             rows = [r for r in rows if r["agent"] == args.agent]
-        show(rows, args.window)
+        show(rows, args.window, mode=args.mode, target_item=args.item,
+             target_rate=args.target_rate, target_cum=args.target_cum)
         if not args.watch:
             return 0
         time.sleep(args.watch)

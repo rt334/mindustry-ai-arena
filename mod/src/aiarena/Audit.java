@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class Audit {
     private static final java.util.Set<String> MUTATING = java.util.Set.of(
         "place", "break", "config", "mine", "control", "command",
-        "admin", "chat", "spawn", "record", "setup",
+        "admin", "chat", "spawn", "record", "setup", "blueprint", "resign",
         // 下面这三个同样改游戏状态，此前漏记：
         "host",   // 打开游戏端口 6567
         "start",  // 解除暂停

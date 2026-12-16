@@ -184,7 +184,7 @@ class ArenaLink:
     def __init__(self, agent, host="127.0.0.1", ws_port=7200, http_port=7199,
                  channels=("state", "units", "buildings", "factory", "drill",
                            "events", "rates", "stalls"),
-                 hz=20):
+                 hz=20, token=None):
         self.agent = agent
         self.host = host
         self.ws_port = ws_port
@@ -192,7 +192,12 @@ class ArenaLink:
         self.channels = list(channels)
         self.hz = hz
 
-        self.token, self.bridge = fetch_token(agent, host, http_port)
+        env_tok = (token or os.environ.get("ARENA_TOKEN") or "").strip()
+        if env_tok:
+            self.token = env_tok
+            self.bridge = {"agent": agent, "source": "env/arg"}
+        else:
+            self.token, self.bridge = fetch_token(agent, host, http_port)
 
         self.on_frame = None        # (ch, data, tick) -> None，在读线程里调用
         self.on_hello = None        # (info_dict) -> None

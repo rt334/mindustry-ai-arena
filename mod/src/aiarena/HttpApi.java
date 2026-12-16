@@ -64,7 +64,12 @@ public final class HttpApi {
     private static final java.util.Set<String> MUTATING_ACTIONS =
         java.util.Set.of("place", "break", "batch", "config", "command", "control",
                          "blueprint", "spawn", "mine", "chat", "record",
-                         "start", "fog", "admin", "setup");
+                         "start", "fog", "admin", "setup", "resign");
+
+    /** 供 WsServer 复用同一份写操作真源，避免用 params 是否为空猜 GET/POST。 */
+    static boolean isMutatingAction(String action) {
+        return action != null && MUTATING_ACTIONS.contains(action);
+    }
 
     private static HttpServer server;
 
@@ -165,6 +170,15 @@ public final class HttpApi {
             //
             // 注意：这条路径与 /v1/<agent>/<action> 形状相同，所以 agent 不该起名 "bridge"。
             if (parts.length == 4 && parts[2].equals("bridge")) {
+                if (!AIArena.bridgePublic) {
+                    AIArena.Agent caller = AIArena.authenticate(ex.getRequestHeaders().getFirst("Authorization"));
+                    if (caller == null || !caller.admin) {
+                        respond(ex, 403, Json.error(1403,
+                            "bridge endpoint is locked in tournament mode (ARENA_TOURNAMENT_MODE=1); "
+                          + "inject your own ARENA_TOKEN via environment variable"));
+                        return;
+                    }
+                }
                 String b = AIArena.bridgeJson(parts[3]);
                 if (b == null) respond(ex, 404, Json.error(1002, "no such agent: " + parts[3]));
                 else respond(ex, 200, Json.ok(b));
@@ -282,6 +296,7 @@ public final class HttpApi {
                 case "fog"       -> handleFog(ex, agent);
                 case "admin"     -> handleAdmin(ex, agent);
                 case "diag"      -> handleDiag(ex, agent);
+                case "resign"    -> handleResign(ex, agent);
                 default       -> respond(ex, 404, Json.error(1002, "unknown action: " + action));
             }
         } catch (Throwable t) {
@@ -341,6 +356,9 @@ public final class HttpApi {
         Json.Obj data = new Json.Obj()
             .put("agent", agent.id)
             .put("team", team == null ? -1 : team.id)
+            .put("teamId", team == null ? -1 : team.id)
+            .put("teamName", team == null ? "" : team.name)
+            .put("viewTeamId", viewId)
             .put("tick", s.tick)
             .put("wave", s.wave)
             .put("playing", s.playing)
@@ -454,8 +472,7 @@ public final class HttpApi {
             return;
         }
 
-        Params vp = Params.of(ex);
-        int viewId = resolveView(agent, vp);
+        int viewId = resolveView(agent, p);
         boolean admin = viewId < 0;
         int myTeam = viewId;
         final int fx = x, fy = y, fw = w, fh = h;
@@ -503,6 +520,12 @@ public final class HttpApi {
                         o.put("drop", dr0 == null ? "" : dr0.name);
                         o.put("dropHardness", dr0 == null ? -1 : dr0.hardness);
                         o.put("block", t.block().name);
+                        // B1：直接暴露引擎级地形可通行/实心判定，避免策略靠字符串猜 "-wall"/"water"
+                        boolean solid = t.solid();
+                        boolean passable = !solid
+                            && (t.floor() == null || (!t.floor().solid && !t.floor().isDeep()));
+                        o.put("solid", solid);
+                        o.put("passable", passable);
                         putLiquidInfo(o, t);
                         o.put("team", t.team().name);
                         o.put("build", t.build != null);
@@ -511,13 +534,18 @@ public final class HttpApi {
                         o.put("discovered", discovered);
                         if (discovered) {
                             // 地形、矿石、液体都是探索过的记忆，玩家能看到；
-                            // 方块与队伍不给
+                            // 方块与队伍不给（solid/passable 仅反映静态地形，不泄露动态建筑）
                             o.put("floor", t.floor().name);
                             var ov2 = t.overlay();
                             o.put("overlay", ov2 == null ? "air" : ov2.name);
                             var dr1 = t.drop();
                             o.put("drop", dr1 == null ? "" : dr1.name);
                             o.put("dropHardness", dr1 == null ? -1 : dr1.hardness);
+                            boolean staticSolid = t.block() != null && t.block().isStatic() && t.block().solid;
+                            boolean staticPassable = !staticSolid
+                                && (t.floor() == null || (!t.floor().solid && !t.floor().isDeep()));
+                            o.put("solid", staticSolid);
+                            o.put("passable", staticPassable);
                             putLiquidInfo(o, t);
                             o.put("block", "<unknown>");
                         }
@@ -703,6 +731,16 @@ public final class HttpApi {
      *   别让调用方去猜是哪条没成（这个项目的经验：失败响应体越具体，AI 越少走弯路）。
      * - 条数上限 `Operations.MAX_BATCH`，超了整批拒绝并说明。
      */
+    /** B3 单一真源：/batch 每种动作的最少字段数（-1 = 未知动作）。 */
+    private static int batchMinArgs(String kind) {
+        return switch (kind) {
+            case "p" -> 4;
+            case "b" -> 3;
+            case "c" -> 4;
+            default -> -1;
+        };
+    }
+
     private static void handleBatch(HttpExchange ex, AIArena.Agent agent) {
         Params p = Params.of(ex);
         String ops = p.get("ops", null);
@@ -723,13 +761,8 @@ public final class HttpApi {
             if (s.isEmpty()) continue;
             String[] f = s.split(",");
             String kind = f[0].trim().toLowerCase();
-            boolean okShape = switch (kind) {
-                case "p" -> f.length >= 4;
-                case "b" -> f.length >= 3;
-                case "c" -> f.length >= 4;
-                default -> false;
-            };
-            if (!okShape) {
+            int minArgs = batchMinArgs(kind);
+            if (minArgs < 0 || f.length < minArgs) {
                 respond(ex, 400, Json.error(1001, "ops[" + i + "] 格式错: " + s
                     + "（应为 p,x,y,block[,rot] | b,x,y | c,x,y,config）"));
                 return;
@@ -771,11 +804,12 @@ public final class HttpApi {
                             y = Integer.parseInt(f[2].trim());
                             r = Actor.breakBlock(team, x, y);
                         }
-                        default -> {
+                        case "c" -> {
                             x = Integer.parseInt(f[1].trim());
                             y = Integer.parseInt(f[2].trim());
                             r = Actor.configure(team, x, y, f[3].trim());
                         }
+                        default -> r = Actor.Result.err(1001, "unknown batch op: " + kind);
                     }
                 } catch (Throwable t) {
                     r = null;
@@ -991,7 +1025,10 @@ public final class HttpApi {
                 return Json.ok(body.toString());
             }
             return Json.ok(new Json.Obj()
-                .put("agent", agent.id).put("team", team.name)
+                .put("agent", agent.id)
+                .put("team", team.name)
+                .put("teamId", team.id)
+                .put("teamName", team.name)
                 .putRaw("builders", Operations.queueReport(team))
                 .toString());
         });
@@ -1104,12 +1141,16 @@ public final class HttpApi {
      */
     private static void handleStalls(HttpExchange ex, AIArena.Agent agent) {
         int viewId = resolveView(agent, Params.of(ex));
+        Team ownTeam = agent.team();
         // 计数与数组必须来自**同一拍**扫描，否则会返回「5 条计数、6 条数组」
         // 这种自相矛盾的响应（见 StallWatch#viewOf）
         Object[] v = StallWatch.viewOf(viewId);
         respond(ex, 200, Json.ok(new Json.Obj()
             .put("agent", agent.id)
             .put("team", viewId)
+            .put("teamId", ownTeam == null ? -1 : ownTeam.id)
+            .put("teamName", ownTeam == null ? "" : ownTeam.name)
+            .put("viewTeamId", viewId)
             .put("stalledCount", (Integer) v[0])
             .putRaw("stalls", (String) v[1])
             .toString()));
@@ -3427,8 +3468,14 @@ public final class HttpApi {
     private static void handleUnits(HttpExchange ex, AIArena.Agent agent) {
         Snapshot.State s = Snapshot.get();
         int viewId = resolveView(agent, Params.of(ex));
+        Team ownTeam = agent.team();
         respond(ex, 200, Json.ok(new Json.Obj()
-            .put("agent", agent.id).put("team", viewId).put("tick", s.tick)
+            .put("agent", agent.id)
+            .put("team", viewId)
+            .put("teamId", ownTeam == null ? -1 : ownTeam.id)
+            .put("teamName", ownTeam == null ? "" : ownTeam.name)
+            .put("viewTeamId", viewId)
+            .put("tick", s.tick)
             .putRaw("units", visibleUnits(s, viewId, viewId < 0))
             .toString()));
     }
@@ -3437,8 +3484,14 @@ public final class HttpApi {
     private static void handleBuildings(HttpExchange ex, AIArena.Agent agent) {
         Snapshot.State s = Snapshot.get();
         int viewId = resolveView(agent, Params.of(ex));
+        Team ownTeam = agent.team();
         respond(ex, 200, Json.ok(new Json.Obj()
-            .put("agent", agent.id).put("team", viewId).put("tick", s.tick)
+            .put("agent", agent.id)
+            .put("team", viewId)
+            .put("teamId", ownTeam == null ? -1 : ownTeam.id)
+            .put("teamName", ownTeam == null ? "" : ownTeam.name)
+            .put("viewTeamId", viewId)
+            .put("tick", s.tick)
             .putRaw("buildings", visibleBuildings(s, viewId, viewId < 0))
             .toString()));
     }
@@ -3757,11 +3810,11 @@ public final class HttpApi {
                 case "enter"   -> Commander.control(team, unitId, true);
                 case "release" -> Commander.control(team, unitId, false);
                 case "move"    -> Commander.moveControl(team, x, y);
-                case "order"   -> Commander.order(team, p.getInt("unit", -1), x, y);
-                case "stopmove"-> Commander.stopOrder(team, p.getInt("unit", -1));
+                case "order"   -> Commander.order(team, unitId, x, y);
+                case "stopmove"-> Commander.stopOrder(team, unitId);
                 case "orders"  -> Actor.Result.ok(Commander.ordersJson());
-                case "warp"    -> Commander.warp(team, p.getInt("unit", -1), x, y);
-                case "pos"     -> Commander.livePos(team, p.getInt("unit", -1));
+                case "warp"    -> Commander.warp(team, unitId, x, y);
+                case "pos"     -> Commander.livePos(team, unitId);
                 case "probe"   -> Actor.Result.ok(Commander.probeJson());
                 case "ticks"   -> Actor.Result.ok("{\"tickMoveOrders\":" + Commander.tickCount()
                                      + ",\"applied\":" + Commander.applyCount() + "}");
@@ -3790,9 +3843,7 @@ public final class HttpApi {
         long since = p.getLong("since", 0L);
         int limit = Math.min(Math.max(p.getInt("limit", 256), 1), 1024);
 
-        Team team = agent.team();
-        Params vp = Params.of(ex);
-        int viewId = resolveView(agent, vp);
+        int viewId = resolveView(agent, p);
         Team viewer = viewId < 0 ? null : Team.get(viewId);
 
         // 游标过期：请求的事件已被环形缓冲淘汰，让调用方重置重新同步
@@ -3898,18 +3949,64 @@ public final class HttpApi {
             return;
         }
         postToGame(ex, () -> {
-            String plain;
+            String trimmed = data.trim();
+            byte[] rawBytes;
             try {
-                plain = new String(java.util.Base64.getDecoder().decode(data.trim()),
-                                   java.nio.charset.StandardCharsets.UTF_8);
+                rawBytes = java.util.Base64.getDecoder().decode(trimmed);
             } catch (IllegalArgumentException bad) {
                 return Json.error(1001, "data is not valid base64");
             }
+
+            // §2.2 支持 Mindustry 原生 .msch 二进制蓝图（魔数 "msch"）：
+            // 直接委托引擎自带的 Schematics.readBase64 解析，不自己猜二进制位布局。
+            if (rawBytes.length >= 4
+                && rawBytes[0] == 'm' && rawBytes[1] == 's'
+                && rawBytes[2] == 'c' && rawBytes[3] == 'h') {
+                mindustry.game.Schematic schem;
+                try {
+                    schem = mindustry.game.Schematics.readBase64(trimmed);
+                } catch (Throwable t) {
+                    return Json.error(1001, "invalid .msch schematic: " + t);
+                }
+                if (schem == null || schem.tiles == null || schem.tiles.isEmpty()) {
+                    return Json.error(1001, "empty .msch schematic");
+                }
+                int ok = 0, skipped = 0, firstBad = -1, idx = 0;
+                StringBuilder reasons = new StringBuilder();
+                for (mindustry.game.Schematic.Stile st : schem.tiles) {
+                    if (st == null || st.block == null) { skipped++; idx++; continue; }
+                    int tx = x + st.x, ty = y + st.y;
+                    Actor.Result r = Actor.place(team, tx, ty, st.block.name, st.rotation, st.config);
+                    if (r.ok) {
+                        ok++;
+                    } else {
+                        skipped++;
+                        if (firstBad < 0) firstBad = tx * 100000 + ty;
+                        if (reasons.length() < 240)
+                            reasons.append('(').append(tx).append(',').append(ty)
+                                   .append(")=").append(r.code).append(' ');
+                    }
+                    idx++;
+                }
+                Json.Obj body = new Json.Obj()
+                    .put("placed", ok).put("skipped", skipped).put("total", idx)
+                    .put("width", schem.width).put("height", schem.height)
+                    .put("name", schem.name() == null ? "" : schem.name())
+                    .put("format", "msch/1");
+                if (firstBad >= 0) body.put("firstFailureTile", firstBad);
+                if (reasons.length() > 0) body.put("failureCodes", reasons.toString());
+                body.put("message", "msch blueprint: placed " + ok + "/" + idx
+                    + (skipped > 0 ? ", skipped " + skipped + " (see failureCodes)" : ""));
+                return ok > 0 ? Json.ok(body.toString())
+                              : Json.error(1005, "msch blueprint placed nothing: " + body);
+            }
+
+            String plain = new String(rawBytes, java.nio.charset.StandardCharsets.UTF_8);
             arc.util.serialization.Jval root;
             try {
                 root = arc.util.serialization.Jval.read(plain);
             } catch (Throwable t) {
-                return Json.error(1001, "blueprint is not valid JSON: " + t);
+                return Json.error(1001, "blueprint is not valid JSON or .msch: " + t);
             }
             var arr = root.get("blocks");
             if (arr == null || !arr.isArray()) {
@@ -3978,9 +4075,7 @@ public final class HttpApi {
             return;
         }
 
-        Team team = agent.team();
-        Params vp = Params.of(ex);
-        int viewId = resolveView(agent, vp);
+        int viewId = resolveView(agent, p);
         Team viewer = viewId < 0 ? null : Team.get(viewId);
 
         java.io.OutputStream os = null;
@@ -4591,6 +4686,11 @@ public final class HttpApi {
                 // 重复推只是把同一个圆重画一遍，没有副作用。
                 // 所以这里挂个时间窗，由 update 循环反复补，直到世界稳定。
                 AIArena.FOG_REPUSH_UNTIL = arc.util.Time.millis() + 20_000L;
+            }
+
+            // B6：换图后同步已连接的观战者视角，确保 pl.team() 与 viewTeams 表同源
+            for (mindustry.gen.Player pl : mindustry.gen.Groups.player) {
+                if (pl != null && pl.spectator) AIArena.syncObserverView(pl);
             }
 
             // 诊断：单位是否真的进入了世界
@@ -5476,6 +5576,39 @@ public final class HttpApi {
         } catch (Throwable t) {
             respond(ex, 500, Json.error(1500, String.valueOf(t)));
         }
+    }
+
+    /**
+     * 认输（POST /v1/{agent}/resign）：仅允许己方选手调用，主动移除己方全部核心、
+     * 写入事件流并结束己方在本局的抵抗，便于正式竞技场与掉线/超时判负流程。
+     */
+    private static void handleResign(HttpExchange ex, AIArena.Agent agent) {
+        Team team = agent.team();
+        if (team == null) {
+            respond(ex, 400, Json.error(1001, "agent has no team to resign"));
+            return;
+        }
+        String json = postToGame(() -> {
+            int removed = 0;
+            var cores = team.cores().copy();
+            for (var c : cores) {
+                if (c != null && c.isValid()) {
+                    c.kill();
+                    removed++;
+                }
+            }
+            EventLog.add("resign", team.id, Float.NaN, Float.NaN,
+                new Json.Obj().put("agent", agent.id).put("coresRemoved", removed).toString());
+            return Json.ok(new Json.Obj()
+                .put("resigned", true)
+                .put("agent", agent.id)
+                .put("team", team.name)
+                .put("teamId", team.id)
+                .put("teamName", team.name)
+                .put("coresRemoved", removed)
+                .toString());
+        });
+        respond(ex, json.contains("\"ok\":true") ? 200 : statusFor(json), json);
     }
 
     /**

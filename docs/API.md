@@ -77,7 +77,7 @@ Mindustry 正常的多人流程是客户端用 TCP+UDP 连 6567，跑一遍握�
 
 ```
 $ curl -s http://127.0.0.1:7199/v1/bridge/alpha
-{"ok":true,"data":{"agent":"alpha","apiVersion":"1.4","httpPort":7199,
+{"ok":true,"data":{"agent":"alpha","apiVersion":"1.5","httpPort":7199,
  "httpBase":"http://127.0.0.1:7199/v1/alpha","role":"player","token":"72d1…006f"}}
 ```
 
@@ -259,10 +259,13 @@ Python 侧用 `arena.load_admin_token()`；参赛客户端用 `arena.load_own_to
 |---|---|
 | `playing` | 是否在对局中 |
 | `tick` | 当前 tick |
+| `teamId` / `teamName` / `viewTeamId` | **API 1.5 规范队伍字段**：`teamId`（int）与 `teamName`（string）恒指本 agent 队伍，`viewTeamId`（int，`-1` 为全图）恒指当前查询视角。旧字段 `team` 仍保留以兼容老客户端；`/units`、`/buildings`、`/stalls`、`/queue` 同理统一提供这组规范字段 |
 | `world.w` / `world.h` | 地图尺寸（格） |
 | `self` / `teams` | 本队与各队概况（核心数、存活） |
 | `limits` | **各接口的上限**，见下 |
 | `vision` | **视野半径与所有视野源**，见下 |
+
+> **API 1.5 `/map` 地形字段**：可见格新增 `solid`（bool，引擎 `tile.solid()`）与 `passable`（bool，非实心且非深水/实心地板）；迷雾中已探索格同样提供静态地形版的 `solid` / `passable`（仅反映静态岩壁与地板，不泄露动态建筑）。策略判断可建性时应优先读 `solid` / `passable`，不必靠方块名字符串猜测。
 
 #### `limits`
 
@@ -1130,6 +1133,8 @@ x, y  =  anchorX + (size-1)//2 ,  anchorY + (size-1)//2
 ### `/place` 的 `unit` 参数
 
 默认由**当前接管的单位**执行（`/control?op=enter&unit=<id>` 之后就是它），没有则任选一个可建造单位。
+
+> **API 1.5 `/control` 跨帧接管语义**：`POST /control?op=enter&unit=<id>` 后，接管状态在服务端跨 tick 持久化（直到 `release`、单位阵亡或换图），随后的 `op=move`（挂入持续移动队列）、`op=fire&on=true|false`（持续瞄准开火或立即停火）、`op=pos`（省略 `unit` 时自动回退到当前接管单位）与 `/place` 默认建造者选择均可连续工作。
 传 `unit=<id>` 可显式指定。响应里的 `builder` 字段回显实际用了谁。
 
 ### `/control?op=warp` 默认被禁用
@@ -1514,12 +1519,9 @@ POST /v1/{agent}/blueprint?x=&y=&data=<base64>  把蓝图放在 (x,y)
 
 ### 格式
 
-**我们自己的显式 JSON，不是 Mindustry 的 `.msch` 二进制。**
+导入端（`POST /blueprint`）**同时支持两种格式**，按 base64 解码后的首字节自动识别：
 
-DESIGN.md 402–426 给的是 `readBase64` → 逐格 `BuildPlan` 那条路。没走它的原因：
-`.msch` 是 base64 包着一段自定义二进制（format 字节 + version + tags + tiles），
-在没有参考实现的情况下照猜写解析器，产出的是「看着像对、其实错位」的东西。
-显式 JSON 可读、可手改、可离线校验，先要可靠再说兼容。
+1. **显式 JSON（`ai-arena-blueprint-json/1`，导出默认格式）**：可读、可手改、可离线校验：
 
 ```json
 {"v":1,"w":24,"h":12,"count":37,
@@ -1528,6 +1530,8 @@ DESIGN.md 402–426 给的是 `readBase64` → 逐格 `BuildPlan` 那条路。�
 ```
 
 base64 编码后放进 `data=`。导出返回里带 `format: "ai-arena-blueprint-json/1"`。
+
+2. **Mindustry 原生 `.msch` 二进制蓝图（API 1.5，`msch/1`）**：若 base64 解码后以魔数 `msch` 开头，服务端直接委托引擎内置解码器解析全部方块坐标、朝向与原生配置并逐格排队放置，响应带 `format: "msch/1"`、`width`、`height`、`name`。非法或损坏的 `.msch` 返回 `1001`。
 
 ### 导出
 
@@ -1554,10 +1558,25 @@ base64 编码后放进 `data=`。导出返回里带 `format: "ai-arena-blueprint
 `skipped` **不是静默丢弃**：每条失败都带错误码与具体格，`failureCodes` 还做了
 长度截断（最多 240 字符）免得响应被刷爆。全部失败时返回 `1005`。
 
-> **验证状态**：**已实机验证**（`drive/verify-blueprint-roundtrip.py`，结账见
-> [`TODO.md`](TODO.md) §八）—— 先在已知空地建 3 条带子 + 1 个 router，导出后
-> 导到另一片空地，`placed 4/4`，并按位置与方块名**逐个核对**通过。
-> 「多格方块只记锚点」这条随之落地。
+> **验证状态**：JSON 蓝图已实机验证（`drive/verify-blueprint-roundtrip.py`，结账见
+> [`TODO.md`](TODO.md) §八）；`.msch` 导入（API 1.5）已接入引擎解析器并纳入离线断言，
+> 待重编 `ai-arena.jar` 后用 `drive/verify-commands-full.py` 实机复核。
+
+---
+
+## 认输与竞赛隔离模式
+
+### 主动认输（`POST /v1/{agent}/resign`）
+
+允许参赛方主动放弃当前对局：服务端移除己方核心并在事件流记录 `resign` 事件，同时落入审计日志。`observer` 角色调用返回 `403 / 1403`。
+
+```json
+{"resigned":true,"agent":"alpha","team":"sharded","teamId":100,"teamName":"sharded","coresRemoved":1}
+```
+
+### 竞赛隔离模式（`ARENA_TOURNAMENT_MODE=1`）
+
+本地开发时 `GET /v1/bridge/{agentId}` 无鉴权返回对应选手的接入信息；正式办赛时开启环境变量 `ARENA_TOURNAMENT_MODE=1`（或 `-Darena.bridge.public=false` / 配置 `"bridgePublic": false`），该端点仅允许裁判持 Bearer token 访问（未授权调用返回 `403 / 1403`），参赛方通过各自进程的 `ARENA_TOKEN` 环境变量获取凭据，避免选手互相读取对手 token。
 
 ---
 
@@ -1566,7 +1585,7 @@ base64 编码后放进 `data=`。导出返回里带 `format: "ai-arena-blueprint
 `GET /ping` 的响应里带 `apiVersion`（无鉴权，最容易探测到的地方）：
 
 ```json
-{"ok":true,"data":{"headless":true,"tick":12345,"agents":5,"apiVersion":"1.4"}}
+{"ok":true,"data":{"headless":true,"tick":12345,"agents":5,"apiVersion":"1.5"}}
 ```
 
 端口发现文件（`bridge-<agent>.json`）里也带一份。

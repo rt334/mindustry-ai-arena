@@ -210,11 +210,48 @@ public final class Commander {
     // ---------------------------------------------------------------- control
 
     /**
+     * 每队当前「被接管」的单位 id（teamId -> unitId）。
+     *
+     * 为什么不能只靠 `Call.unitControl(shadow, u)` + `shadow.unit()`（§17.12 实测缺陷）：
+     * Shadow 是 `spectator = true` 的虚拟玩家，而竞技场队伍里的单位已被真实/影子玩家持有
+     * （`u.isAI() == false`）。调用 `Call.unitControl(shadow, u)` 会被引擎校验拒绝并抛
+     * `ValidateException: Player attempted to control invalid unit`，导致下一拍 `shadow.unit()`
+     * 依然为 null，随后的 `/control?op=move|fire|release` 全部报 `not controlling any unit`。
+     *
+     * 改为在 Commander 内维护显式接管表，与 moveOrders / fireOrders 共同由主循环每帧驱动；
+     * 换图时由 {@link #clearMoveOrders()} 一并清空（保持单入口清理约束）。
+     */
+    private static final java.util.Map<Integer, Integer> controlledUnits = new java.util.HashMap<>();
+
+    /**
+     * 持续开火/瞄准状态（unitId -> double[]{teamId, tx, ty, expiresAtMs}）。
+     * 用原始数组避免新增内部 .class 文件（维持 46 class / 50 jar 条目不变量）。
+     */
+    private static final java.util.Map<Integer, double[]> fireOrders = new java.util.HashMap<>();
+
+    /** 返回某队当前接管的存活己方单位（优先查显式接管表，回退 shadow.unit()）。 */
+    public static Unit controlledUnitOf(Team team) {
+        if (team == null) return null;
+        Integer uid = controlledUnits.get(team.id);
+        if (uid != null) {
+            Unit u = Groups.unit.getByID(uid);
+            if (u != null && u.isValid() && !u.dead() && u.team == team) return u;
+            controlledUnits.remove(team.id);
+            fireOrders.remove(uid);
+        }
+        Player shadow = Shadow.of(team);
+        if (shadow != null) {
+            Unit su = shadow.unit();
+            if (su != null && su.isValid() && !su.dead() && su.team == team) return su;
+        }
+        return null;
+    }
+
+    /**
      * 进入 / 退出单位。
      *
-     * 对应玩家按 Ctrl 接管单位的操作。引擎在三条路径上都要求
-     * unit.team == player.team()（InputHandler.java:783 / :1006 / :2149），
-     * 影子 Player 的队伍与 AI 一致，因此天然满足。
+     * 对应玩家按 Ctrl 接管单位的操作。跨帧持久化存储在 {@link #controlledUnits}，
+     * 避免影子玩家走 `Call.unitControl` 触发 ValidateException 丢控制权。
      */
     public static Actor.Result control(Team team, int unitId, boolean enter) {
         if (!Vars.state.isPlaying()) return err(1005, "game not in playing state");
@@ -222,20 +259,32 @@ public final class Commander {
         Player shadow = Shadow.of(team);
 
         if (!enter) {
-            if (shadow.unit() != null) shadow.clearUnit();
+            Integer prevId = controlledUnits.remove(team.id);
+            if (prevId != null) {
+                fireOrders.remove(prevId);
+                moveOrders.remove(prevId);
+                Unit prev = Groups.unit.getByID(prevId);
+                if (prev != null && !prev.dead()) prev.isShooting = false;
+            }
+            if (shadow != null && shadow.unit() != null) shadow.clearUnit();
             return Actor.Result.ok("released control");
         }
 
         Unit u = Groups.unit.getByID(unitId);
-        if (u == null) return err(1002, "unit id " + unitId + " not found");
+        if (u == null || u.dead() || !u.isValid()) return err(1002, "unit id " + unitId + " not found");
         if (u.team != team) return err(1005, "unit belongs to " + u.team.name);
 
         String bad = checkVisible(team, u.x, u.y, u.x, u.y, false);
         if (bad != null) return err(1005, bad);
 
+        Integer prevId = controlledUnits.put(team.id, u.id);
+        if (prevId != null && prevId != u.id) {
+            fireOrders.remove(prevId);
+            Unit prev = Groups.unit.getByID(prevId);
+            if (prev != null && !prev.dead()) prev.isShooting = false;
+        }
         Shadow.at(team, u);
-        mindustry.gen.Call.unitControl(shadow, u);
-        return Actor.Result.ok("controlling " + u.type.name + " id=" + unitId);
+        return Actor.Result.ok("controlling " + u.type.name + " id=" + u.id);
     }
 
     /**
@@ -348,11 +397,12 @@ public final class Commander {
         return sb.append(']').toString();
     }
 
-    /** 读某个单位的**实时**状态（不走快照）。 */
+    /** 读某个单位的**实时**状态（不走快照）。unitId < 0 时回退当前接管单位。 */
     public static Actor.Result livePos(Team team, int unitId) {
-        Unit u = Groups.unit.getByID(unitId);
+        Unit u = unitId >= 0 ? Groups.unit.getByID(unitId) : controlledUnitOf(team);
         if (u == null) return err(1002, "unit id " + unitId + " not found");
-        return Actor.Result.ok("{\"unit\":" + unitId
+        int resolvedId = u.id;
+        return Actor.Result.ok("{\"unit\":" + resolvedId
             + ",\"type\":" + Json.str(u.type.name)
             + ",\"worldX\":" + u.x + ",\"worldY\":" + u.y
             + ",\"tileX\":" + (int) (u.x / 8f) + ",\"tileY\":" + (int) (u.y / 8f)
@@ -400,10 +450,37 @@ public final class Commander {
             }
         }
 
-        if (moveOrders.isEmpty()) return;
-        if (Vars.state == null || !Vars.state.isPlaying()) { moveOrders.clear(); return; }
+        if (Vars.state == null || !Vars.state.isPlaying()) {
+            moveOrders.clear();
+            fireOrders.clear();
+            return;
+        }
 
         long now = System.currentTimeMillis();
+
+        // 持续瞄准与开火：每帧重新施加 aimX/aimY/isShooting，避免被 PlayerComp.update() 覆盖
+        if (!fireOrders.isEmpty()) {
+            var fit = fireOrders.entrySet().iterator();
+            while (fit.hasNext()) {
+                var fe = fit.next();
+                Unit fu = Groups.unit.getByID(fe.getKey());
+                double[] fo = fe.getValue();
+                int tid = (int) fo[0];
+                if (fu == null || fu.dead || !fu.isValid() || fu.team.id != tid || now > (long) fo[3]) {
+                    if (fu != null && !fu.dead) fu.isShooting = false;
+                    fit.remove();
+                    continue;
+                }
+                float ftx = px((float) fo[1]), fty = px((float) fo[2]);
+                fu.aimX = ftx;
+                fu.aimY = fty;
+                fu.rotation = arc.math.Angles.angle(fu.x, fu.y, ftx, fty);
+                fu.isShooting = true;
+            }
+        }
+
+        if (moveOrders.isEmpty()) return;
+
         var it = moveOrders.entrySet().iterator();
         while (it.hasNext()) {
             var e = it.next();
@@ -442,7 +519,11 @@ public final class Commander {
         }
     }
 
-    public static void clearMoveOrders() { moveOrders.clear(); }
+    public static void clearMoveOrders() {
+        moveOrders.clear();
+        controlledUnits.clear();
+        fireOrders.clear();
+    }
 
     /** 当前挂着的移动指令，供 /control?op=orders 查看。 */
     public static String ordersJson() {
@@ -464,29 +545,33 @@ public final class Commander {
         return sb.append(']').toString();
     }
 
-    /** 被控制的单位向目标点移动。仅在已进入单位时有效。 */
+    /** 被控制的单位向目标点移动。仅在已进入单位时有效，并挂入持续移动队列跨帧生效。 */
     public static Actor.Result moveControl(Team team, float tx, float ty) {
         if (!Vars.state.isPlaying()) return err(1005, "game not in playing state");
 
-        Player shadow = Shadow.of(team);
-        Unit u = shadow.unit();
+        Unit u = controlledUnitOf(team);
         if (u == null) return err(1005, "not controlling any unit");
 
         String bad = checkVisible(team, u.x, u.y, px(tx), px(ty), true);
         if (bad != null) return err(1005, bad);
 
-        // 玩家操纵时，移动是「在镜头内点击地面」—— 这里同样要求目标可见
+        moveOrders.put(u.id, new MoveOrder(team, tx, ty, System.currentTimeMillis() + 20_000L));
         u.movePref(new Vec2(px(tx) - u.x, px(ty) - u.y).nor());
-        return Actor.Result.ok("moving controlled unit toward (" + (int) tx + "," + (int) ty + ")");
+        return Actor.Result.ok("moving controlled unit id=" + u.id + " toward (" + (int) tx + "," + (int) ty + ")");
     }
 
-    /** 被控制的单位朝目标方向开火。 */
+    /** 被控制的单位朝目标方向开火（on=true 持续开火至停火/释放/超时，on=false 立即停火）。 */
     public static Actor.Result fireControl(Team team, float tx, float ty, boolean on) {
         if (!Vars.state.isPlaying()) return err(1005, "game not in playing state");
 
-        Player shadow = Shadow.of(team);
-        Unit u = shadow.unit();
+        Unit u = controlledUnitOf(team);
         if (u == null) return err(1005, "not controlling any unit");
+
+        if (!on) {
+            fireOrders.remove(u.id);
+            u.isShooting = false;
+            return Actor.Result.ok("stopped firing unit id=" + u.id + " shooting=false");
+        }
 
         String bad = checkVisible(team, u.x, u.y, px(tx), px(ty), true);
         if (bad != null) return err(1005, bad);
@@ -495,9 +580,10 @@ public final class Commander {
         u.aimX = px(tx);
         u.aimY = px(ty);
         u.rotation = angle;
-        if (on) u.isShooting = true;
+        u.isShooting = true;
+        fireOrders.put(u.id, new double[]{team.id, tx, ty, System.currentTimeMillis() + 5_000L});
 
-        String msg = "aiming at (" + ((int) tx) + "," + ((int) ty) + ") shooting=" + u.isShooting;
+        String msg = "aiming unit id=" + u.id + " at (" + ((int) tx) + "," + ((int) ty) + ") shooting=" + u.isShooting;
         return Actor.Result.ok(msg);
     }
 

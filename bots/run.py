@@ -37,6 +37,7 @@ import argparse
 import importlib
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -49,6 +50,7 @@ if __package__ in (None, ""):
     __package__ = "bots"
 
 from bots import actions
+from bots.sandbox import LatencyTracker, audit_strategy_file
 from bots.transport import ArenaLink, WsError
 from bots.world import World
 
@@ -103,15 +105,19 @@ class Poller(threading.Thread):
 
 
 class Loader:
-    """策略热加载：改文件就生效，实例重建，`mem` 保留。"""
+    """策略热加载：改文件就生效，实例重建，`mem` 保留。可选 AST 沙箱审查。"""
 
-    def __init__(self, name):
+    def __init__(self, name, sandbox=False):
         self.name = name
+        self.sandbox = sandbox
         self.module = None
         self.obj = None
         self.generation = 0
         self._mtime = None
         self.load()
+
+    def _strategy_path(self) -> Path:
+        return Path(__file__).resolve().parent / "strategy" / f"{self.name}.py"
 
     def _stamps(self):
         pkg = Path(__file__).resolve().parent / "strategy"
@@ -120,6 +126,10 @@ class Loader:
             for p in pkg.glob("*.py")))
 
     def load(self):
+        if self.sandbox:
+            v = audit_strategy_file(self._strategy_path())
+            if v:
+                raise WsError("策略未通过沙箱合规审查:\n  - " + "\n  - ".join(v))
         modname = f"bots.strategy.{self.name}"
         if self.module is None:
             self.module = importlib.import_module(modname)
@@ -175,6 +185,19 @@ def http_get(host, port, agent, token, path, timeout=20):
         return json.loads(r.read().decode("utf-8"))
 
 
+def load_map_rect(world, host, port, agent, token, x0, y0, w, h):
+    """拉一块矩形 `/map` 并合入 `world.tiles`。返回本次可见格数量。"""
+    x0 = max(0, int(x0))
+    y0 = max(0, int(y0))
+    w = max(1, min(64, int(w), max(1, world.world_w - x0)))
+    h = max(1, min(64, int(h), max(1, world.world_h - y0)))
+    r = http_get(host, port, agent, token, f"map?x={x0}&y={y0}&w={w}&h={h}")
+    data = r.get("data") or {}
+    tiles = data.get("tiles") or []
+    world.set_tiles(tiles)
+    return sum(1 for t in tiles if t.get("visible"))
+
+
 def load_map_around(world, host, port, agent, token, cx, cy, size=64):
     """拉核心周围一片地形，最多 4096 格（`/map` 的单次上限）。
 
@@ -192,11 +215,51 @@ def load_map_around(world, host, port, agent, token, cx, cy, size=64):
     y0 = max(0, cy - size // 2)
     w = max(1, min(size, world.world_w - x0))
     h = max(1, min(size, world.world_h - y0))
-    r = http_get(host, port, agent, token, f"map?x={x0}&y={y0}&w={w}&h={h}")
-    data = r.get("data") or {}
-    tiles = data.get("tiles") or []
-    world.set_tiles(tiles)
-    return sum(1 for t in tiles if t.get("visible"))
+    return load_map_rect(world, host, port, agent, token, x0, y0, w, h)
+
+
+class MapFetcher(threading.Thread):
+    """后台异步 `/map` 补图线程：消费策略 `world.request_map()` 与单位探开的新区块。
+
+    把 HTTP `/map` 留在独立线程里，保证 5 Hz 决策循环绝不被网络请求阻塞。
+    """
+
+    def __init__(self, world, token, agent, host, port, min_interval=0.6):
+        super().__init__(name="bot-map", daemon=True)
+        self.world = world
+        self.token = token
+        self.agent = agent
+        self.host = host
+        self.port = port
+        self.min_interval = min_interval
+        self.q: "queue.Queue[tuple[int, int, int, int]]" = queue.Queue(maxsize=16)
+        self.stop_evt = threading.Event()
+        self.fetches = 0
+        self.errors = 0
+
+    def enqueue(self, rect):
+        try:
+            self.q.put_nowait(rect)
+        except queue.Full:
+            pass
+
+    def run(self):
+        while not self.stop_evt.is_set():
+            try:
+                x0, y0, w, h = self.q.get(timeout=0.3)
+            except queue.Empty:
+                continue
+            try:
+                load_map_rect(self.world, self.host, self.port,
+                              self.agent, self.token, x0, y0, w, h)
+                self.fetches += 1
+            except Exception:
+                self.errors += 1
+            if self.min_interval > 0:
+                self.stop_evt.wait(self.min_interval)
+
+    def stop(self):
+        self.stop_evt.set()
 
 
 def main() -> int:
@@ -216,17 +279,24 @@ def main() -> int:
     ap.add_argument("--start-timeout", type=float, default=30.0,
                     help="等世界就绪的上限（秒）；超时退出码 2")
     ap.add_argument("--dry-run", action="store_true", help="只决策，不发命令")
+    ap.add_argument("--token", default=None,
+                    help="选手 Bearer token（竞赛模式下从 ARENA_TOKEN 环境变量自动读取）")
+    ap.add_argument("--sandbox", action="store_true",
+                    help="启用策略 AST 沙箱审查（禁止文件/网络/子进程与反射逃逸）")
+    ap.add_argument("--decide-timeout-ms", type=float, default=200.0,
+                    help="单拍 decide() 耗时警戒线（毫秒），连续超限 10 次自动熔断判负")
     ap.add_argument("--trace", default=None,
                     help="轨迹文件；默认 _work/bot-trace-<agent>.jsonl")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
     world = World()
-    loader = Loader(args.strategy)
-    print(f"[bot] 策略 {args.strategy} 已加载（第 {loader.generation} 代）")
+    loader = Loader(args.strategy, sandbox=args.sandbox)
+    print(f"[bot] 策略 {args.strategy} 已加载（第 {loader.generation} 代"
+          f"{'，沙箱开启' if args.sandbox else ''}）")
 
     link = ArenaLink(args.agent, args.host, args.ws_port, args.http_port,
-                     hz=args.sense_hz)
+                     hz=args.sense_hz, token=args.token)
     link.on_frame = world.on_frame
     link.on_hello = lambda info: print(
         f"[bot] 连上：agent={info.get('agent')} team={info.get('team')} "
@@ -241,6 +311,8 @@ def main() -> int:
                     interval=1.0 / max(0.1, args.poll_hz))
     if args.poll_hz > 0:
         poller.start()
+    map_fetcher = MapFetcher(world, link.token, args.agent, args.host, args.http_port)
+    map_fetcher.start()
     link.start()
 
     # 等世界就绪（采样，不是干等）。
@@ -257,12 +329,18 @@ def main() -> int:
                   f"——收帧 {link.frames}、重连 {link.reconnects} 次。"
                   f"查：服务器在跑吗？token 对吗？")
             rec.close()
+            map_fetcher.stop()
             link.stop()
             return 2
         time.sleep(0.1)
 
     print(f"[bot] 世界就绪 tick={world.tick} team={world.team} "
           f"{world.world_w}x{world.world_h}")
+    try:
+        if hasattr(loader.obj, "setup"):
+            loader.obj.setup(world)
+    except Exception:
+        print(f"[bot] setup 异常:\n{traceback.format_exc(limit=3)}")
 
     mem = {}                      # 跨决策、跨热加载都保留
     sent: dict[int, dict] = {}    # 命令 id → 动作，等 ack 回来对账
@@ -273,8 +351,15 @@ def main() -> int:
     period = 1.0 / max(0.1, args.decide_hz)
     next_tick_at = time.monotonic()
     nb_decisions = nb_actions = nb_errors = nb_reloads = 0
+    nb_ack_ok = nb_ack_err = nb_rate_limited = 0
+    latency = LatencyTracker(limit_ms=args.decide_timeout_ms, max_strikes=10)
+    run_started = time.monotonic()
+    exit_code = 0
+    forfeit_reason = ""
     last_note = None
     tiles_seen = {"visible": -1, "stable": 0, "loads": 0}
+    last_chunk_scan = 0.0
+    requested_chunks: set[tuple[int, int]] = set()
 
     try:
         while True:
@@ -282,12 +367,6 @@ def main() -> int:
                 break
 
             # ⓪ 地形 / 视野快照：拉到「连续两次可见格数一样」为止
-            #
-            # 为什么不是拉一次：`/map` 的 `visible` 取决于迷雾位图，而刚换图的
-            # 头几帧还没算满新核心的视野圈。同一张图、同一个策略，落在不同 tick
-            # 上就会看到不同大小的视野 → 选出不同的矿 → 完全不同的一条产线。
-            # 实测三次「同一条件」跑出 copper / sand / coal 三种目标，
-            # 产量 0.28~0.4/s 不等 —— 那不是引擎噪声，是感知面自己没稳定。
             if not world.tiles_settled:
                 cores = world.cores()
                 if cores:
@@ -319,8 +398,9 @@ def main() -> int:
                 nb_reloads += 1
                 print(f"[bot] 策略已热加载（第 {loader.generation} 代），mem 保留 {len(mem)} 项")
 
-            # ② 决策
+            # ② 决策（含单拍耗时画像与连续超时熔断）
             acts = []
+            d_t0 = time.perf_counter()
             try:
                 acts = loader.obj.decide(world, mem) or []
             except Exception:
@@ -330,6 +410,12 @@ def main() -> int:
                 rec.write({"t": time.time(), "tick": world.tick,
                            "error": err.splitlines()[-1]})
                 acts = []
+            d_ms = (time.perf_counter() - d_t0) * 1000.0
+            if latency.record(d_ms):
+                forfeit_reason = f"decide_timeout(>{args.decide_timeout_ms:g}ms x10)"
+                print(f"[bot] 决策连续超时熔断：{forfeit_reason}")
+                exit_code = 3
+                break
             nb_decisions += 1
 
             # ③ 执行
@@ -347,6 +433,7 @@ def main() -> int:
                     print(f"[bot][dry] {endpoint} {params}")
                     continue
                 if len(send_times) >= args.max_cmds:
+                    nb_rate_limited += 1
                     rec.write({"t": time.time(), "tick": world.tick,
                                "dropped": a, "why": "rate-limit"})
                     continue
@@ -359,12 +446,35 @@ def main() -> int:
                 except Exception as e:
                     print(f"[bot] 发令失败: {e}")
 
-            # ④ 收 ack（不阻塞）
+            # ④ 收 ack（不阻塞），同时回流给 world 与策略 on_ack 钩子
             for ack in link.drain_acks():
                 cid = ack.get("id")
                 orig = sent.pop(cid, None)
                 body = ack.get("body")
                 ok = bool(isinstance(body, dict) and body.get("ok"))
+                if ok:
+                    nb_ack_ok += 1
+                else:
+                    nb_ack_err += 1
+                    if ack.get("status") == 429 or (isinstance(body, dict) and body.get("code") == 1429):
+                        nb_rate_limited += 1
+                ack_rec = {
+                    "id": cid,
+                    "tick": world.tick,
+                    "status": ack.get("status"),
+                    "ok": ok,
+                    "code": body.get("code") if isinstance(body, dict) else None,
+                    "error": body.get("error") if isinstance(body, dict) else None,
+                    "endpoint": (orig or {}).get("endpoint"),
+                    "params": (orig or {}).get("params") or {},
+                }
+                world.push_ack(ack_rec)
+                if hasattr(loader.obj, "on_ack"):
+                    try:
+                        loader.obj.on_ack(world, mem, ack_rec)
+                    except Exception:
+                        nb_errors += 1
+                        print(f"[bot] on_ack 异常:\n{traceback.format_exc(limit=3)}")
                 rec.write({"t": time.time(), "tick": world.tick,
                            "ack": {"id": cid, "status": ack.get("status"),
                                    "ok": ok,
@@ -374,6 +484,22 @@ def main() -> int:
                     print(f"[bot] 命令失败 id={cid} {ack.get('status')} "
                           f"{(orig or {}).get('endpoint')} → "
                           f"{json.dumps(body, ensure_ascii=False)[:200]}")
+
+            # ④b 动态补图：消费策略 request_map() + 自动补拉己方单位探到的新 32×32 区块
+            if world.tiles_settled:
+                for rect in world.drain_map_requests():
+                    map_fetcher.enqueue(rect)
+                now_m = time.monotonic()
+                if now_m - last_chunk_scan >= 2.0:
+                    last_chunk_scan = now_m
+                    for u in world.own(world.units):
+                        ux = int(u.get("tileX") if u.get("tileX") is not None else (u.get("x", 0) / 8))
+                        uy = int(u.get("tileY") if u.get("tileY") is not None else (u.get("y", 0) / 8))
+                        ck = (ux // 32, uy // 32)
+                        if not world.has_chunk(*ck) and ck not in requested_chunks:
+                            requested_chunks.add(ck)
+                            map_fetcher.enqueue((ck[0] * 32, ck[1] * 32, 32, 32))
+                            break
 
             # ⑤ 决策轨迹（只在 note 变化时写，避免刷屏）
             note = mem.get("note")
@@ -403,19 +529,28 @@ def main() -> int:
         except Exception:
             pass
         poller.stop()
+        map_fetcher.stop()
         link.stop()
+        elapsed_min = max(1e-3, (time.monotonic() - run_started) / 60.0)
+        lat_sum = latency.summary()
+        apm = round(nb_actions / elapsed_min, 1)
         rec.write({"t": time.time(), "tick": world.tick, "stop": True,
                    "decisions": nb_decisions, "actions": nb_actions,
+                   "ack_ok": nb_ack_ok, "ack_err": nb_ack_err,
+                   "rate_limited": nb_rate_limited, "apm": apm,
                    "errors": nb_errors, "reloads": nb_reloads,
                    "frames": link.frames, "reconnects": link.reconnects,
-                   "poll_ok": poller.ok, "poll_err": poller.errors})
+                   "poll_ok": poller.ok, "poll_err": poller.errors,
+                   "map_fetches": map_fetcher.fetches,
+                   "forfeit_reason": forfeit_reason,
+                   **lat_sum})
         rec.close()
-        print(f"[bot] 结束：决策 {nb_decisions} 次、动作 {nb_actions} 条、"
-              f"热加载 {nb_reloads} 次、异常 {nb_errors} 次")
+        print(f"[bot] 结束：决策 {nb_decisions} 次、动作 {nb_actions} 条 (APM {apm})、"
+              f"P95 {lat_sum['decide_p95_ms']}ms、限流 {nb_rate_limited} 次、异常 {nb_errors} 次")
         print(f"[bot] 收帧 {link.frames}、重连 {link.reconnects} 次、"
-              f"轮询 {poller.ok}/{poller.ok + poller.errors}")
+              f"补图 {map_fetcher.fetches} 次、轮询 {poller.ok}/{poller.ok + poller.errors}")
         print(f"[bot] 轨迹 → {trace_path}")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

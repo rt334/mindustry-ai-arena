@@ -42,6 +42,14 @@ class Strategy:
     def setup(self, world):
         pass
 
+    def on_ack(self, world, mem, ack):
+        """收到一条命令回执时调用（可省略）。
+
+        `ack` 字段：`id / tick / ok / status / code / error / endpoint / params`。
+        用来第一时间感知 `/place` 或 `/break` 被拒并换点，而不必盲等超时。
+        """
+        pass
+
     def decide(self, world, mem):
         return []
 

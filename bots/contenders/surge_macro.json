@@ -1,0 +1,12 @@
+{
+  "id": "surge_macro",
+  "name": "Surge Macro · 巨浪工业发育大师",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "macro-industrial/v1",
+  "entry": "surge_macro",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "高产发育流：全线升级气动钻/激光钻与钛传送带，通电采钍并经卸货器+合金熔炉量产巨浪合金，兼顾煤电扩容、前线防御与后期军工反推",
+  "tags": ["pvp", "macro", "surge-alloy", "thorium", "upgrades"]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "silicon_line",
+  "name": "Silicon Line · 发电硅线派",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "rule-based/v1",
+  "entry": "silicon_line",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "贯通铜铅基础经济后自动搭建煤炭发电与硅冶炼产线，为高阶科技蓄力",
+  "tags": ["economy", "tech", "power"]
+}

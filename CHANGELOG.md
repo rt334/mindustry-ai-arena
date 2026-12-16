@@ -5,9 +5,29 @@
 
 格式按「主题」分组而非按 commit，因为一次改动常常跨多个提交。
 
-> **接口版本约定**：目前没有语义化版本号。`docs/API.md` 是唯一权威，
-> 改动以本文档记录为准。跨版本的对局成绩不可比 —— 见
-> [TODO.md](docs/TODO.md) 里「接口版本号没有约定」一条。
+> **接口版本约定**：当前接口版本为 **`1.5`**（`GET /ping` 与 `bridge-<agent>.json` 均返回 `apiVersion`）。`docs/API.md` 是唯一权威，
+> 跨版本的对局成绩不可比。
+
+
+## API 1.5：`/map` 地形判定、规范队伍字段、`/control` 跨帧修复、`.msch` 导入与回放增强（2026-12-15）
+
+- **`/map` 新增 `solid` / `passable`（B1）**：可见格直接给出引擎级 `tile.solid()` 与可通行判定；迷雾已探索格仅给出静态地形版（不泄露动态建筑）。`bots/world.py` 的 `buildable()` 已优先消费。
+- **统一规范队伍字段（B2）**：`/state`、`/units`、`/buildings`、`/stalls`、`/queue` 统一补充 `teamId`（int）、`teamName`（string）以及（适用视角过滤的端点）`viewTeamId`（int，`-1` = 全图）；旧字段 `team` 原样保留，不破坏老客户端。
+- **修复 `/control` 跨帧丢控制权（§17.12）**：`enter` 改由 `Commander` 显式持久化接管状态，不再经由 `Call.unitControl(shadow, u)` 触发 `ValidateException`；`move`、`fire`（含 `on=false` 停火与持续瞄准）、`pos`（省略 `unit` 自动回退接管单位）、`release` 与 `/place` 默认建造者选择全链路打通，换图时由 `clearMoveOrders()` 一并清空。
+- **修复 `/batch` 校验与执行分叉（B3）与重复解析（B5）**：抽取单源 `batchMinArgs()`，执行侧显式 `case "c"` 并将未知 op 拒绝为 `1001`；清理 `handleMap` / `handleEvents` / `handleStream` 重复 `Params.of(ex)`。
+- **修复观察者视角漂移（B6）**：`AIArena.viewTeamOf()` 对 spectator 直接以 `pl.team()` 为真源，`handleSetup` 换图后同步已连接观战者。
+- **WebSocket 帧率对齐（C1）**：`WsServer.tick()` 对 `hz >= 60` 改用引擎 tick 对齐（每 tick 一推，消除 16ms 取整丢帧），对 `hz < 60` 采用 `System.nanoTime()` 相位保持节奏。
+- **`.msch` 原生蓝图导入（§2.2）**：`POST /blueprint` 自动识别 `msch` 魔数并委托 `Schematics.readBase64` 解析放置（`format: "msch/1"`），支持原生配置对象直传 `Actor.place`；保留 `ai-arena-blueprint-json/1` 导出与导入。
+- **回放器与录像增强（§2.1 + P0）**：`Recorder` 改按方块状态哈希做增量并录制 `builds[].items`；`replay/index.html` 增加分块异步加载进度、程序化方块图标、物品库存与拥堵边框高亮、悬停详情浮窗、一键加载内置 PvP 示例与录像库、叠加 `bot-trace-*.jsonl` 轨迹对齐与失败 `ack` 画布红框标注，以及可点击跳转的核心库存/建筑数时间轴折线图。
+- **WebSocket 命令分发线程池与方法路由（P0）**：`WsServer.dispatchAsync` 改用有界 `ThreadPoolExecutor` 取代每命令新建线程（队列满返回 `429/1429`），并复用 `HttpApi.isMutatingAction()` 精确选择 GET/POST（支持 `cmd.method` 显式覆盖）。
+- **Bot 反馈闭环、动态补图与 PvP 对抗基准（A3 / A4 / C2 / P0 / P1）**：`bots/run.py` 增加命令回执回流（`world.push_ack` + `Strategy.on_ack`）与后台 `MapFetcher` 动态区块补图（`world.request_map` + 单位位移自动补图）；新增 `silicon_line`、`defense_turret`、`pvp_rush` 三套基准策略；`drive/arena-eval.py` 新增四维 Pareto 支配判优、League 矩阵以及 `--mode pvp` 双 AI 换边对抗与 Elo 排行；`drive/score.py` 切为默认累计产量口径（`--mode cumulative|rate`）。
+- **AI 竞技场平台化六大能力补齐（2026-12-15）**：
+  1. **公平安全隔离**：`Audit.MUTATING` 补齐 `blueprint` 与 `resign`；新增 `ARENA_TOURNAMENT_MODE=1` 竞赛隔离模式（锁定 `/v1/bridge/<agentId>` 仅裁判可访问）；`bots/sandbox.py` 静态 AST 策略沙箱 + `decide()` 连续超时熔断（退出码 3）；`bots/transport.py` 支持 `ARENA_TOKEN` 环境变量注入。
+  2. **官方认输、图池与对称检验**：新增 `POST /v1/{agent}/resign` 主动认输接口、版本化图池 `arena-maps.json`、离线/在线地图对称性与矿脉公平度校验 `drive/map-symmetry.py`，以及崩溃/超时自动判负裁决。
+  3. **多语言选手协议与循环赛调度**：新增 `bots/manifest.py` 与 `bots/contenders/*.json`（兼容沙箱 Python 策略与任意外部语言/LLM 进程，自动剥离裁判凭据）；新增 `drive/arena-league.py`（支持 `--dry-simulate` 离线演练）生成单局账本与天梯 `_work/arena/leaderboard.json`。
+  4. **行为公平画像**：`bots/run.py`、`arena-eval.py` 与天梯账本全链路记录 APM、命令错误率、限流次数与 `decide()` P50/P95/Max 耗时。
+  5. **统一 Web 竞技大厅**：`server.js` 新增 `/api/leaderboard`、`/api/maps`、`/api/contenders`；`replay/index.html` 升级为「天梯榜单 / 历史对局 / 实时观战（支持直连 WS 与内置模拟直播）/ 录像回放」四合一工作台。
+  6. **跨平台与 24/7 部署**：`start.py` 与 `offline-checks.py` 去除 Windows 硬编码路径，新增 `.env.example`、`Dockerfile`、`docker-compose.yml` 与 `scripts/verify-all.sh`。
 
 
 ## 自检修正：`/stalls` 的 `stalledCount` 和 `stalls` 可能来自相邻两拍（2026-10-06）

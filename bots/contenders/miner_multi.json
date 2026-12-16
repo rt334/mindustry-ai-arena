@@ -1,0 +1,12 @@
+{
+  "id": "miner_multi",
+  "name": "Miner Multi · 多矿扩展派",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "rule-based/v1",
+  "entry": "miner_multi",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "在主矿铺设完成后继续向第二/第三矿脉并行扩展，拉高后期毛产出",
+  "tags": ["economy", "macro"]
+}

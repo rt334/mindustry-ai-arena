@@ -1,0 +1,12 @@
+{
+  "id": "fortress_counter",
+  "name": "Fortress Counter · 纵深要塞反击大师",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "multi-stage-fsm/v2",
+  "entry": "fortress_counter",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "大铜墙+Duo/Arc/Hail/Salvo+Mender 纵深铁桶防线，顶住首轮攻势后双工厂攒兵全线反推核心",
+  "tags": ["pvp", "complex", "defense", "counterattack"]
+}

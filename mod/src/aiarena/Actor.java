@@ -155,12 +155,16 @@ public final class Actor {
         Object resolvedConfig = null;
         String configWarning = null;
         if (config != null) {
-            String raw = String.valueOf(config);
-            resolvedConfig = resolveConfigValue(block, raw);
-            if (resolvedConfig instanceof String && !block.configurations.isEmpty()) {
-                configWarning = "config '" + raw + "' was not recognised; " + block.name
-                    + " expects " + block.configurations.keys()
-                    + " — it would silently do nothing";
+            if (config instanceof String raw) {
+                resolvedConfig = resolveConfigValue(block, raw);
+                if (resolvedConfig instanceof String && !block.configurations.isEmpty()) {
+                    configWarning = "config '" + raw + "' was not recognised; " + block.name
+                        + " expects " + block.configurations.keys()
+                        + " — it would silently do nothing";
+                }
+            } else {
+                // 已是引擎原生配置对象（例如 .msch 蓝图解析出的 Item / UnitType / Point2 / Integer）
+                resolvedConfig = config;
             }
         }
 
@@ -434,6 +438,12 @@ public final class Actor {
         if (unitId > 0) {
             Unit u = Groups.unit.getByID(unitId);
             if (u != null && u.isValid() && !u.dead() && u.team == team && u.canBuild()) return u;
+        }
+
+        Unit controlled = Commander.controlledUnitOf(team);
+        if (controlled != null && controlled.isValid() && !controlled.dead()
+            && controlled.team == team && controlled.canBuild()) {
+            return controlled;
         }
 
         Player shadow = Shadow.of(team);

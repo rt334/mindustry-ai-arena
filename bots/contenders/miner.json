@@ -1,0 +1,12 @@
+{
+  "id": "miner",
+  "name": "Miner · 单矿脉稳健派",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "rule-based/v1",
+  "entry": "miner",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "锁定核心附近铜/铅矿脉，自动规划钻机与传送带回核，适合作为经济基线",
+  "tags": ["economy", "baseline"]
+}

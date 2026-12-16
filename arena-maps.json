@@ -1,0 +1,53 @@
+{
+  "version": "1.1",
+  "updated": "2026-12-16",
+  "winCondition": "destroy_all_enemy_cores",
+  "timeLimitSeconds": 0,
+  "description": "AI 竞技场官方版本化图池（原版规则：无时间上限，击破对方全部核心即胜）",
+  "maps": [
+    {
+      "id": "veins",
+      "name": "Veins（矿脉对抗）",
+      "mode": "pvp",
+      "tier": "official",
+      "recommendedSeconds": 0,
+      "defaultSeeds": [1, 2, 3, 4, 5],
+      "swapSides": true,
+      "symmetryTarget": 92.0,
+      "description": "标准双核经济+推进图，铜铅煤沙分布均衡，适合正式循环赛与 Elo 定级"
+    },
+    {
+      "id": "glacier",
+      "name": "Glacier（冰川走廊）",
+      "mode": "pvp",
+      "tier": "official",
+      "recommendedSeconds": 0,
+      "defaultSeeds": [1, 2, 3],
+      "swapSides": true,
+      "symmetryTarget": 90.0,
+      "description": "窄通道与中线隘口明显，炮台防线与高地拉扯价值更高"
+    },
+    {
+      "id": "passage",
+      "name": "Passage（通道速攻）",
+      "mode": "pvp",
+      "tier": "official",
+      "recommendedSeconds": 0,
+      "defaultSeeds": [1, 2, 3],
+      "swapSides": true,
+      "symmetryTarget": 90.0,
+      "description": "双核距离更短，适合测试早期压制、快攻与应急防守策略"
+    },
+    {
+      "id": "demo-pvp",
+      "name": "Arena Demo (PvP)",
+      "mode": "pvp",
+      "tier": "showcase",
+      "recommendedSeconds": 0,
+      "defaultSeeds": [1],
+      "swapSides": true,
+      "symmetryTarget": 95.0,
+      "description": "40×28 离线演示与回放验证专用图（与 replay/samples/demo-match.jsonl 对应）"
+    }
+  ]
+}

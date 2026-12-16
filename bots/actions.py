@@ -67,6 +67,11 @@ def chat(text):
     return {"op": "chat", "text": text}
 
 
+def resign():
+    """主动认输（POST /v1/{agent}/resign）。"""
+    return {"op": "resign"}
+
+
 # ---------------------------------------------------------------- 编码
 
 _SIMPLE = {
@@ -77,6 +82,7 @@ _SIMPLE = {
     "control": "control",
     "config": "config",
     "chat": "chat",
+    "resign": "resign",
 }
 
 # 这些键只是动作描述用的，不进 query

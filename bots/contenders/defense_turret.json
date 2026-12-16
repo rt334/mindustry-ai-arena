@@ -1,0 +1,12 @@
+{
+  "id": "defense_turret",
+  "name": "Defense Turret · 炮台防线派",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "rule-based/v1",
+  "entry": "defense_turret",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "经济起步后沿来敌方向修筑 Duo 炮台与铜墙防线，直连传送带弹药补给并抵御快攻",
+  "tags": ["pvp", "defense"]
+}

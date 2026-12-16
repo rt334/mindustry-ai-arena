@@ -1,0 +1,12 @@
+{
+  "id": "tactical_siege",
+  "name": "Tactical Siege · 多兵种攻城指挥官",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "multi-stage-fsm/v2",
+  "entry": "tactical_siege",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "全资源硅链经济 + 双工厂自适应混编（Dagger/Crawler/Nova）+ 波次侧翼包抄 + 基地紧急回防",
+  "tags": ["pvp", "complex", "combined-arms", "siege"]
+}

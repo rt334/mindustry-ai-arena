@@ -49,7 +49,7 @@ public final class AIArena {
      * 而 `reviews/` 里几批数据是不同时期跑的。没有版本号，
      * 「这局 AI 是 3.2/s 那局 AI 是 2.1/s」根本说不清是不是同一个接口。
      */
-    public static final String API_VERSION = "1.4";
+    public static final String API_VERSION = "1.5";
     public static int ratePerSecond = 60;
     public static int rateBurst = 200;
 
@@ -161,6 +161,20 @@ public final class AIArena {
     public static final boolean ALLOW_WARP =
         "true".equalsIgnoreCase(System.getProperty("arena.allowwarp", "false"));
 
+    /**
+     * 竞赛隔离开关：默认本机开发允许无鉴权 `GET /v1/bridge/<agent>` 方便上手；
+     * 正式比赛时开启 `ARENA_TOURNAMENT_MODE=1`（或 `-Darena.bridge.public=false`、
+     * 或配置 `"bridgePublic": false`），锁定 `/v1/bridge/*` 仅允许裁判持 Bearer
+     * token 访问，杜绝参赛 AI 互相读取对手 token 串门。
+     */
+    public static volatile boolean bridgePublic = initBridgePublic();
+
+    private static boolean initBridgePublic() {
+        String env = System.getenv("ARENA_TOURNAMENT_MODE");
+        if ("1".equals(env) || "true".equalsIgnoreCase(env)) return false;
+        return !"false".equalsIgnoreCase(System.getProperty("arena.bridge.public", "true"));
+    }
+
     // ---------------------------------------------------------------- 限流
 
     /** 每 agent 的令牌桶。key = agent id。 */
@@ -196,11 +210,36 @@ public final class AIArena {
         }
     }
 
-    /** 观战者当前视角队伍 id；-1 表示全图。 */
+    /**
+     * 观战者当前视角队伍 id；-1 表示全图。
+     *
+     * B6 修复：以前只查缓存表 `viewTeams.get(pl.uuid())`，换图/重连后引擎把
+     * `pl.team()` 重置成 `Team.derelict` 时，`/diag` 仍报旧的 `viewTeams` 值，
+     * 与 `AIArenaMod.registerViewTeamProvider()`（以 `pl.team()` 为真源）不一致。
+     * 现在对 spectator 直接以 `pl.team()` 为唯一事实来源，并顺手刷新缓存。
+     */
     public static int viewTeamOf(mindustry.gen.Player pl) {
         if (pl == null) return -1;
+        if (pl.spectator) {
+            Team t = pl.team();
+            int actual = (t == null || t == Team.derelict) ? -1 : t.id;
+            viewTeams.put(pl.uuid(), actual);
+            return actual;
+        }
         Integer v = viewTeams.get(pl.uuid());
         return v == null ? -1 : v;
+    }
+
+    /** 换图后同步已连接观战者的队伍与视角表，避免引擎重置造成 `/diag` 与视野漂移。 */
+    public static void syncObserverView(mindustry.gen.Player pl) {
+        if (pl == null || !pl.spectator) return;
+        Integer want = viewTeams.get(pl.uuid());
+        int targetId = want == null ? DEFAULT_VIEW : want;
+        Team t = targetId < 0 ? Team.derelict : Team.get(targetId);
+        if (t == null) { targetId = -1; t = Team.derelict; }
+        if (pl.team() != t) pl.team(t);
+        if (pl.unit() != null) pl.clearUnit();
+        viewTeams.put(pl.uuid(), targetId);
     }
 
     /**
@@ -501,6 +540,9 @@ public final class AIArena {
             if (http != null) {
                 httpThreads = Math.max(2, http.getInt("threads", 16));
                 httpBacklog = Math.max(0, http.getInt("backlog", 128));
+            }
+            if (root.has("bridgePublic") && !root.getBool("bridgePublic", true)) {
+                bridgePublic = false;
             }
 
             agents.clear();

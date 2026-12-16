@@ -14,6 +14,10 @@ python -m bots.run --agent beta --dry-run            # 只决策，不发命令�
 |---|---|
 | `demo` | 只证明「下单 → 建成 → 方向对」这一圈通。**不产出任何东西** |
 | `miner` | 从 `world` 快照自己找矿 → 建钻机 → 贴核心就用、不贴就铺传送带。真的往核心里送货 |
+| `miner_multi` | 单矿多钻机基准：沿核心/干线扩建多台钻机 |
+| `silicon_line` | **多步基准（A3）**：钻机 + 燃煤发电机 + 硅冶炼厂 + 共享煤线 `router` + 独立防混料沙线，缺原料自动兜底采铜 |
+| `defense_turret` | **防御反击基准（P1）**：铜钻 + 前线 `router` 与多座 `duo` 炮塔供弹 + 受损重建 + 视野内敌军迎击 |
+| `pvp_rush` | **PvP 进攻基准（P1）**：铜矿起步 → `ground-factory`（`dagger`）+ 供电 → 对称航点侦察补图 → 编队 `/command attack` |
 
 `--decide-hz`（默认 5）、`--sense-hz`（默认 20）、`--max-cmds`（默认 20/秒）、
 `--seconds`（世界就绪之后跑多久，0 = 一直跑）、`--start-timeout`（等世界就绪的上限，
@@ -40,6 +44,9 @@ class Strategy:
     name = "whatever"
 
     def setup(self, world):        # 可选，第一次拿到世界时一次
+        ...
+
+    def on_ack(self, world, mem, ack):  # 可选，收到命令回执时立即触发（含 ok/code/params）
         ...
 
     def decide(self, world, mem):  # 每拍调用
@@ -72,10 +79,10 @@ class Strategy:
 | `events` | 最近 40 条事件 |
 | `rates_core` | `{item: 每秒净变化}`（**轮询来的**，1 Hz） |
 | `stalls` | 产线警报（**轮询来的**，1 Hz） |
-| `tiles` / `tile(x,y)` / `buildable(x,y)` | 地形缓存（启动时拉一次） |
+| `tiles` / `tile(x,y)` / `buildable(x,y)` | 地形缓存（启动稳定后按单位位移与 `request_map()` 后台动态补图） |
+| `recent_acks` / `failed_acks(since_tick)` | 最近 64 条命令回执缓冲，便于即时避坑 |
 
-方法：`cores()`、`own(arr)`、`builders()`、`unit_ids(pred)`、`block_at(x,y)`、
-`rate(item)`、`stall_count()`、`age()`、`ready()`。
+方法：`cores()`、`own(arr)`、`enemies(arr)`、`enemy_units()`、`enemy_buildings()`、`enemy_cores()`、`builders()`、`unit_ids(pred)`、`block_at(x,y)`、`request_map(x,y,w,h)`、`rate(item)`、`stall_count()`、`age()`、`ready()`。
 
 `rates` 与 `stalls` **也是推送的**（8 个通道同频），不再需要自己轮询。
 `--poll-hz` 默认 0；只有在怀疑推送断了时才开它做兜底。
@@ -142,10 +149,8 @@ b["sendsTo"]                        # [[x,y],...] 真实出货口
 方向对不对，用 `sendsTo` 与目标格对比 —— 那是引擎记下的实际值，不是回显。
 `demo.py` 就是这么验的（建成 + 方向进核心，两条都过才算过）。
 
-## 还没有的东西
+## 已知边界与已补项
 
-- **`/map` 不给 `solid` / `passable`** —— `buildable()` 只能保守排除
-  （`block != air` / 水 / `deep` / 有液体），真正的可建判据仍在引擎手里。
-- **没有复盘汇总器** —— `_work/bot-trace-<agent>.jsonl` 有每拍决策与每条 ack，
-  但没有把它压成「这一局它在忙什么」。迭代策略时需要这个。
-- **`rates` 的窗口写死 5 秒** —— 通道不给 `window` 参数；要长窗口得走 REST。
+- ~~`/map` 不给 `solid` / `passable`~~ → **API 1.5 已补**：`/map` 现返回引擎级 `solid` / `passable`，`World.buildable()` 已优先使用并在旧版服务端上自动兼容回退。
+- ~~没有复盘汇总器~~ → 已补 `drive/bot-report.py`。
+- **`rates` 的窗口写死 5 秒** —— WS 通道不给 `window` 参数；要长窗口得走 REST `GET /rates?window=N`。

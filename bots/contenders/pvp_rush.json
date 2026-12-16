@@ -1,0 +1,12 @@
+{
+  "id": "pvp_rush",
+  "name": "PvP Rush · 地面快攻派",
+  "author": "arena-builtin",
+  "kind": "strategy",
+  "model": "rule-based/v1",
+  "entry": "pvp_rush",
+  "sandbox": true,
+  "decideTimeoutMs": 200,
+  "description": "快速起硅线与地面工厂持续爆 Dagger，集结编队直推敌方核心",
+  "tags": ["pvp", "aggro"]
+}

@@ -1,0 +1,37 @@
+{"t": 1765800001.5, "tick": 90, "decisions": 7, "note": "步骤1/6 放铜钻 @(4,9)", "acts": [{"op": "place", "x": 4, "y": 9, "block": "mechanical-drill", "rot": 0}], "gen": 1}
+{"t": 1765800001.55, "tick": 92, "ack": {"id": 103, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 4, "y": 9, "block": "mechanical-drill"}}, "body": {"ok": true}}}
+{"t": 1765800003.0, "tick": 180, "decisions": 13, "note": "铺设铜矿输送线", "acts": [{"op": "place", "x": 6, "y": 10, "block": "conveyor", "rot": 0}], "gen": 1}
+{"t": 1765800003.05, "tick": 182, "ack": {"id": 106, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 6, "y": 10, "block": "conveyor"}}, "body": {"ok": true}}}
+{"t": 1765800003.5, "tick": 210, "decisions": 15, "note": "建造 conveyor @(7,10)", "acts": [{"op": "place", "x": 7, "y": 10, "block": "conveyor", "rot": 1}], "gen": 1}
+{"t": 1765800003.55, "tick": 212, "ack": {"id": 107, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 7, "y": 10, "block": "conveyor"}}, "body": {"ok": true}}}
+{"t": 1765800004.0, "tick": 240, "decisions": 17, "note": "建造 conveyor @(7,11)", "acts": [{"op": "place", "x": 7, "y": 11, "block": "conveyor", "rot": 1}], "gen": 1}
+{"t": 1765800004.05, "tick": 242, "ack": {"id": 108, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 7, "y": 11, "block": "conveyor"}}, "body": {"ok": true}}}
+{"t": 1765800004.5, "tick": 270, "decisions": 19, "note": "建造 conveyor @(7,12)", "acts": [{"op": "place", "x": 7, "y": 12, "block": "conveyor", "rot": 1}], "gen": 1}
+{"t": 1765800004.55, "tick": 272, "ack": {"id": 109, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 7, "y": 12, "block": "conveyor"}}, "body": {"ok": true}}}
+{"t": 1765800006.0, "tick": 360, "decisions": 25, "note": "步骤2/6 建煤钻 @(4,17)", "acts": [{"op": "place", "x": 4, "y": 17, "block": "mechanical-drill", "rot": 0}], "gen": 1}
+{"t": 1765800006.05, "tick": 362, "ack": {"id": 112, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 4, "y": 17, "block": "mechanical-drill"}}, "body": {"ok": true}}}
+{"t": 1765800007.0, "tick": 420, "decisions": 29, "note": "尝试在 (19,5) 建 duo", "acts": [{"op": "place", "x": 19, "y": 5, "block": "duo"}], "gen": 1}
+{"t": 1765800007.04, "tick": 421, "ack": {"id": 214, "status": 409, "ok": false, "action": {"endpoint": "place", "params": {"x": 19, "y": 5, "block": "duo"}}, "body": {"ok": false, "code": 1409, "error": "tileOccupied: stone-wall"}}}
+{"t": 1765800007.1, "tick": 424, "note": "收到 on_ack 拒单(1409)，立即拉黑 (19,5) 并换点", "acts": [], "gen": 1}
+{"t": 1765800008.0, "tick": 480, "decisions": 33, "note": "建共享分流器 @(8,17) 与燃煤发电机", "acts": [{"op": "place", "x": 8, "y": 17, "block": "router", "rot": 0}], "gen": 1}
+{"t": 1765800008.05, "tick": 482, "ack": {"id": 116, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 8, "y": 17, "block": "router"}}, "body": {"ok": true}}}
+{"t": 1765800009.0, "tick": 540, "decisions": 37, "note": "建造 combustion-generator @(8,16)", "acts": [{"op": "place", "x": 8, "y": 16, "block": "combustion-generator", "rot": 0}], "gen": 1}
+{"t": 1765800009.05, "tick": 542, "ack": {"id": 118, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 8, "y": 16, "block": "combustion-generator"}}, "body": {"ok": true}}}
+{"t": 1765800010.0, "tick": 600, "decisions": 41, "note": "建造 conveyor @(6,17)", "acts": [{"op": "place", "x": 6, "y": 17, "block": "conveyor", "rot": 0}], "gen": 1}
+{"t": 1765800010.05, "tick": 602, "ack": {"id": 120, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 6, "y": 17, "block": "conveyor"}}, "body": {"ok": true}}}
+{"t": 1765800010.5, "tick": 630, "decisions": 43, "note": "建造 conveyor @(7,17)", "acts": [{"op": "place", "x": 7, "y": 17, "block": "conveyor", "rot": 0}], "gen": 1}
+{"t": 1765800010.55, "tick": 632, "ack": {"id": 121, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 7, "y": 17, "block": "conveyor"}}, "body": {"ok": true}}}
+{"t": 1765800012.0, "tick": 720, "decisions": 49, "note": "步骤4/6 建硅冶炼厂 @(9,17)", "acts": [{"op": "place", "x": 9, "y": 17, "block": "silicon-smelter", "rot": 0}], "gen": 1}
+{"t": 1765800012.05, "tick": 722, "ack": {"id": 124, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 9, "y": 17, "block": "silicon-smelter"}}, "body": {"ok": true}}}
+{"t": 1765800013.5, "tick": 810, "decisions": 55, "note": "建沙钻 @(11,17) 接入硅炉", "acts": [{"op": "place", "x": 11, "y": 17, "block": "mechanical-drill", "rot": 2}], "gen": 1}
+{"t": 1765800013.55, "tick": 812, "ack": {"id": 127, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 11, "y": 17, "block": "mechanical-drill"}}, "body": {"ok": true}}}
+{"t": 1765800015.0, "tick": 900, "decisions": 61, "note": "尝试在 (14,14) 建 duo", "acts": [{"op": "place", "x": 14, "y": 14, "block": "duo"}], "gen": 1}
+{"t": 1765800015.04, "tick": 901, "ack": {"id": 230, "status": 409, "ok": false, "action": {"endpoint": "place", "params": {"x": 14, "y": 14, "block": "duo"}}, "body": {"ok": false, "code": 1409, "error": "cannotPlace: blocked"}}}
+{"t": 1765800015.1, "tick": 904, "note": "收到 on_ack 拒单(1409)，立即拉黑 (14,14) 并换点", "acts": [], "gen": 1}
+{"t": 1765800015.5, "tick": 930, "decisions": 63, "note": "步骤5/6 部署前线 duo 炮塔防线", "acts": [{"op": "place", "x": 13, "y": 13, "block": "router", "rot": 0}], "gen": 1}
+{"t": 1765800015.55, "tick": 932, "ack": {"id": 131, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 13, "y": 13, "block": "router"}}, "body": {"ok": true}}}
+{"t": 1765800016.0, "tick": 960, "decisions": 65, "note": "建造 duo @(14,13)", "acts": [{"op": "place", "x": 14, "y": 13, "block": "duo", "rot": 0}], "gen": 1}
+{"t": 1765800016.05, "tick": 962, "ack": {"id": 132, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 14, "y": 13, "block": "duo"}}, "body": {"ok": true}}}
+{"t": 1765800016.5, "tick": 990, "decisions": 67, "note": "建造 duo @(14,15)", "acts": [{"op": "place", "x": 14, "y": 15, "block": "duo", "rot": 0}], "gen": 1}
+{"t": 1765800016.55, "tick": 992, "ack": {"id": 133, "status": 200, "ok": true, "action": {"endpoint": "place", "params": {"x": 14, "y": 15, "block": "duo"}}, "body": {"ok": true}}}
+{"t": 1765800029.0, "tick": 1740, "decisions": 117, "note": "警报：前线 duo 击毁敌方 dagger，防线稳固", "acts": [{"op": "command", "action": "attack", "units": [1], "x": 16, "y": 14}], "gen": 1}

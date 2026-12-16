@@ -79,6 +79,7 @@ public class WsServer {
 
     private static HttpClient http;
     private static int httpPort;
+    private static ExecutorService cmdPool;
 
     // ---------------------------------------------------------------- 生命周期
 
@@ -86,6 +87,16 @@ public class WsServer {
         if (running) return;
         httpPort = apiPort;
         http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(3)).build();
+        cmdPool = new ThreadPoolExecutor(
+            4, 16, 30L, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(256),
+            r -> {
+                Thread t = new Thread(r, "ai-arena-ws-cmd");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy()
+        );
 
         try {
             socket = new ServerSocket();
@@ -107,6 +118,10 @@ public class WsServer {
         running = false;
         for (Conn c : conns) c.close();
         conns.clear();
+        if (cmdPool != null) {
+            cmdPool.shutdownNow();
+            cmdPool = null;
+        }
         try { if (socket != null) socket.close(); } catch (Throwable ignored) {}
     }
 
@@ -238,11 +253,28 @@ public class WsServer {
         if (!running || conns.isEmpty()) return;
         if (mindustry.Vars.state == null || !mindustry.Vars.state.isGame()) return;
 
-        long now = System.currentTimeMillis();
+        // C1 修复：原实现用 `now - c.lastPush < 1000L / hz`（整数除法 1000/60 = 16ms），
+        // 60fps 帧间隔 16.67ms 加上毫秒取整抖动导致 hz=60 丢约 13% 帧（实测 ~52Hz）。
+        // - hz >= 60：直接按引擎 tick 对齐（每 tick 推一次，零丢帧）
+        // - hz < 60 ：用 System.nanoTime() 相位保持累加 nextPushNs，消除单帧抖动累计漂移
+        long tickNow = (long) mindustry.Vars.state.tick;
+        long nowNs = System.nanoTime();
         for (Conn c : conns) {
             try {
-                if (now - c.lastPush < c.intervalMs) continue;
-                c.lastPush = now;
+                if (c.hz >= 60) {
+                    if (tickNow == c.lastPushTick) continue;
+                    c.lastPushTick = tickNow;
+                } else {
+                    long intervalNs = 1_000_000_000L / c.hz;
+                    if (c.nextPushNs == 0L) {
+                        c.nextPushNs = nowNs + intervalNs;
+                    } else if (nowNs < c.nextPushNs) {
+                        continue;
+                    } else {
+                        long next = c.nextPushNs + intervalNs;
+                        c.nextPushNs = (next < nowNs) ? (nowNs + intervalNs) : next;
+                    }
+                }
 
                 for (String ch : c.channels) {
                     String data = HttpApi.channelJson(ch, c.agent);
@@ -271,8 +303,8 @@ public class WsServer {
         final AtomicBoolean closed = new AtomicBoolean(false);
 
         volatile int hz = 5;
-        volatile long intervalMs = 200;
-        volatile long lastPush = 0;
+        volatile long lastPushTick = -1;
+        volatile long nextPushNs = 0;
 
         Thread writer, reader;
 
@@ -355,13 +387,15 @@ public class WsServer {
                         }
                         int wantHz = obj.getInt("hz", hz);
                         hz = Math.max(1, Math.min(60, wantHz));
-                        intervalMs = 1000L / hz;
+                        lastPushTick = -1;
+                        nextPushNs = 0;
                         send("{\"op\":\"subok\",\"channels\":" + jsonArray(channels) + ",\"hz\":" + hz + "}");
                     }
 
                     case "cmd" -> {
                         int id = obj.getInt("id", -1);
                         String endpoint = obj.getString("endpoint", "");
+                        String method = obj.getString("method", "");
                         Map<String, String> params = new LinkedHashMap<>();
                         var ps = obj.get("params");
                         if (ps != null && ps.isObject()) {
@@ -369,9 +403,9 @@ public class WsServer {
                                 params.put(e.key, e.value.asString());
                             }
                         }
-                        // 命令走内部 HTTP 调回 REST —— 复用全部 25 个端点，
+                        // 命令走内部 HTTP 调回 REST —— 复用全部端点，
                         // 也自动继承它的鉴权、可见性校验和错误码。
-                        dispatchAsync(id, endpoint, params);
+                        dispatchAsync(id, endpoint, method, params);
                     }
 
                     default -> send("{\"op\":\"err\",\"message\":" + Json.str("unknown op: " + op) + "}");
@@ -381,38 +415,59 @@ public class WsServer {
             }
         }
 
-        private void dispatchAsync(int id, String endpoint, Map<String, String> params) {
-            Thread t = new Thread(() -> {
-                try {
-                    StringBuilder url = new StringBuilder("http://127.0.0.1:" + httpPort
-                        + "/v1/" + agent.id + "/" + endpoint);
-                    boolean firstParam = true;
-                    for (var e : params.entrySet()) {
-                        url.append(firstParam ? '?' : '&');
-                        firstParam = false;
-                        url.append(java.net.URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8))
-                           .append('=').append(java.net.URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8));
-                    }
-                    // token 走 Authorization 头，不是 query string ——
-                    // REST 端点只认 Bearer 头，放 query 里会 401。
-                    // 这里的 agent.token 就是握手时验过的那个，不用再查。
-                    var b = HttpRequest.newBuilder(URI.create(url.toString()))
-                        .timeout(java.time.Duration.ofSeconds(20))
-                        .header("Authorization", "Bearer " + agent.token);
-                    b = params.isEmpty()
-                        ? b.GET()
-                        : b.POST(HttpRequest.BodyPublishers.noBody());
-                    var resp = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+        private void dispatchAsync(int id, String endpoint, String method, Map<String, String> params) {
+            ExecutorService pool = cmdPool;
+            if (pool == null || pool.isShutdown()) {
+                send("{\"op\":\"ack\",\"id\":" + id + ",\"status\":503"
+                     + ",\"body\":{\"ok\":false,\"code\":1503,\"error\":\"ws cmd pool unavailable\"}}");
+                return;
+            }
+            try {
+                pool.execute(() -> {
+                    try {
+                        StringBuilder url = new StringBuilder("http://127.0.0.1:" + httpPort
+                            + "/v1/" + agent.id + "/" + endpoint);
+                        boolean firstParam = true;
+                        for (var e : params.entrySet()) {
+                            url.append(firstParam ? '?' : '&');
+                            firstParam = false;
+                            url.append(java.net.URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8))
+                               .append('=').append(java.net.URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8));
+                        }
+                        // token 走 Authorization 头，不是 query string ——
+                        // REST 端点只认 Bearer 头，放 query 里会 401。
+                        var b = HttpRequest.newBuilder(URI.create(url.toString()))
+                            .timeout(java.time.Duration.ofSeconds(20))
+                            .header("Authorization", "Bearer " + agent.token);
+                        // 精确按 HttpApi.MUTATING_ACTIONS 选方法（支持显式 method 覆盖），
+                        // 避免带参数的只读查询（如 buildings?view=own）被误发成 POST，
+                        // 也避免无参写操作（如 start）被误发成 GET。
+                        boolean usePost;
+                        if ("POST".equalsIgnoreCase(method)) {
+                            usePost = true;
+                        } else if ("GET".equalsIgnoreCase(method)) {
+                            usePost = false;
+                        } else {
+                            usePost = HttpApi.isMutatingAction(endpoint)
+                                || ("queue".equals(endpoint) && params.containsKey("clear"))
+                                || ("host".equals(endpoint) && !params.isEmpty());
+                        }
+                        b = usePost
+                            ? b.POST(HttpRequest.BodyPublishers.noBody())
+                            : b.GET();
+                        var resp = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
 
-                    send("{\"op\":\"ack\",\"id\":" + id + ",\"status\":" + resp.statusCode()
-                         + ",\"body\":" + resp.body() + "}");
-                } catch (Throwable ex) {
-                    send("{\"op\":\"ack\",\"id\":" + id + ",\"status\":0"
-                         + ",\"body\":{\"ok\":false,\"code\":1500,\"error\":" + Json.str(String.valueOf(ex)) + "}}");
-                }
-            }, "ai-arena-ws-cmd");
-            t.setDaemon(true);
-            t.start();
+                        send("{\"op\":\"ack\",\"id\":" + id + ",\"status\":" + resp.statusCode()
+                             + ",\"body\":" + resp.body() + "}");
+                    } catch (Throwable ex) {
+                        send("{\"op\":\"ack\",\"id\":" + id + ",\"status\":0"
+                             + ",\"body\":{\"ok\":false,\"code\":1500,\"error\":" + Json.str(String.valueOf(ex)) + "}}");
+                    }
+                });
+            } catch (RejectedExecutionException rex) {
+                send("{\"op\":\"ack\",\"id\":" + id + ",\"status\":429"
+                     + ",\"body\":{\"ok\":false,\"code\":1429,\"error\":\"ws cmd queue full\"}}");
+            }
         }
 
         void close() {

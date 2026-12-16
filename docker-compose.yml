@@ -1,0 +1,16 @@
+services:
+  arena-hall:
+    build: .
+    container_name: ai-arena-hall
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - PORT=3000
+      - ARENA_TOURNAMENT_MODE=${ARENA_TOURNAMENT_MODE:-1}
+      - ARENA_ADMIN_TOKEN=${ARENA_ADMIN_TOKEN:-}
+    volumes:
+      - ./_work:/app/_work
+      - ./server-run:/app/server-run
+      - ./bots/contenders:/app/bots/contenders:ro
+      - ./arena-maps.json:/app/arena-maps.json:ro

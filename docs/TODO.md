@@ -1837,32 +1837,32 @@ python drive/bot-report.py _work/eval/trace-veins-s1-miner.jsonl --records _work
 
 | # | 项 | 为什么挡路 | 现成的抓手 |
 |---|---|---|---|
-| A1 | **`stress-test.ps1` 的 62 个用例没在方法闸门之后跑过** | 这次改了四处 `.ps1` 和整个 `route()` 的方法判定。离线 100 项只覆盖「源码与文档一致」，覆盖不到「脚本还能不能起局」。**这是当前最大的未知** | `.\stress-test.ps1`（自起服务器，约几分钟） |
+| ~~**A1**~~ | ~~`stress-test.ps1` 的 62 个用例没在方法闸门之后跑过~~ → **已做（§17.12）** | 已 62/62 跑通；本轮 Java 改动编 jar 后需再跑一次确认回归 | `.\stress-test.ps1` |
 | ~~**A2**~~ | ~~基准只在 `veins` 一张图上验过~~ → **已做（§17.13）** | `glacier` 上 **2 胜 1 平 0 负**，没翻过来。平的那局是 `miner_multi` **退化成同一个解**（矿不在线边，第二处占地不存在）—— 栈顶是结构问题，不是图的 | 下一步见 A3 |
-| A3 | **没有「多步策略」的样本** | 现在两个策略都是「找矿 → 建钻机」一层。LLM 要练的是「改一处、看结果」的多轮迭代，单层策略改完就顶到天花板（`miner_multi` 已接近它的上限：输送线旁没有更多合格占地） | 下一个基准应是「钻机 + 供电 + 熔炉」或「共享物流」这类有真实取舍的结构 |
-| A4 | **评估没有计分** | 现在报的是指标向量，没有胜负定义。要跑 league / 排名就需要一个标量，而 §15.3 已经证明「随手选一个标量」会诱导错误优化 | 先把「赢」定义成**多指标都占优**（Pareto），或明确写出该局的胜负条件 |
+| ~~**A3**~~ | ~~没有「多步策略」的样本~~ → **已做（§17.14）** | 已新增 `bots/strategy/silicon_line.py`（煤钻→燃烧发电+共享路由→砂钻→硅冶炼+不混线物流+停滞监控，离线单测通过，待实机对拍） | `python -m bots.run --strategy silicon_line` |
+| ~~**A4**~~ | ~~评估没有计分~~ → **已做（§17.14）** | `drive/arena-eval.py` 已补 4 维 Pareto 胜负判定、`--rank-by`（`pareto/gross/efficiency/net`）与 3+ 策略 League 矩阵，离线单测通过 | `python drive/arena-eval.py --rank-by pareto` |
 
 #### B. 接口/实现缺口（不挡路，但会成为 A3 的障碍）
 
-| # | 项 | 现状 |
+| # | 项 | 现状（2026-12-15 回填） |
 |---|---|---|
-| B1 | **`/map` 不给 `solid` / `passable`** | `world.buildable()` 只能保守排除（`block!=air` / water / deep / 液体）。真正的可建判据在引擎手里，选点靠「排除法 + 试」 |
-| B2 | **`team` 字段三类端点三种语义、两种 JSON 类型**（§14.2#1，P1） | `/state` 给队伍 id、`/units` 给视角 id（可能是 -1）、`/queue` 给队伍名。同一个 AI 会以为「我的队伍」有两个值 |
-| B3 | **`/batch` 的 op 种类两处硬编码**（§14.2#2，P2） | 加一种 op 要改两处，漏一处就是「拒收合法 op」或「default 落到 config」 |
-| B4 | **`/stalls` 每次请求等一个 tick**（§14.2#4，P2） | P50 13.64 ms（同类端点 <1.3 ms）。WS 通道已绕开，但端点本身没修 |
-| B5 | **`handleMap` 重复解析 query**（§14.2#3，P3） | 两行冗余 |
-| B6 | **观察者 `view` 口径对不上**（§17.10 遗留） | 服务端 `/diag` 报 `view:2`，客户端自称 `team=derelict`；`worldBuilds=2` 与客户端 `builds=4` 也不一致 |
+| B1 | **`/map` 暴露 `solid` / `passable`** | **已做（源码 + 离线测试）**：`HttpApi.handleMap` 输出 `solid`/`passable`（已探索格仅静态地形），`bots/world.py` 优先消费 |
+| B2 | **统一 `team` 语义**（§14.2#1，P1） | **已做（API 1.5）**：`/state` `/units` `/buildings` `/stalls` `/queue` 统一补充 `teamId`/`teamName`/`viewTeamId`（旧 `team` 保留兼容） |
+| B3 | **`/batch` op 单一真源**（§14.2#2，P2） | **已做**：抽取 `batchMinArgs()`，执行侧显式 `case "c"` + `default` 拒收 `1001` |
+| B4 | **`/stalls` 每次请求等一个 tick**（§14.2#4，P2） | **已核对结项**：`handleStalls` 已直读 `StallWatch.viewOf(viewId)` 无锁快照，不经 `postToGame` |
+| B5 | **`handleMap` 重复解析 query**（§14.2#3，P3） | **已做**：清理 `handleMap`/`handleEvents`/`handleStream` 重复 `Params.of(ex)` 与 `handleControl` 重复 `unit` 解析 |
+| B6 | **观察者 `view` 口径对不上**（§17.10 遗留） | **已做**：`AIArena.viewTeamOf` 对 spectator 以 `pl.team()` 为真源，`handleSetup` 同步已连接观战者 |
 
 #### C. 验证债（已有结论但没验到底）
 
-| # | 项 | 缺什么 |
+| # | 项 | 现状（2026-12-15 回填） |
 |---|---|---|
-| C1 | **WS `hz≥60` 打 87 折**（§16.2/16.4） | 根因是**推理**：`intervalMs = 1000/hz` 取整成 16 ms，只比 16.67 ms 的帧间隔少 0.67 ms 余量。改成按帧对齐能不能补上，没试过 |
-| C2 | **累计产量代替瞬时速率**（§15.5#2） | 打分公式仍用瞬时窗口，「先跑通再优化」仍不占优 |
-| C3 | **`junction` / `underflow-gate` 交替是否必要**（ENGINE-NOTES 一进八出那节） | 只有「全是 junction 会均分」「全是 gate 上层吃光」两条观察，没有对照实验 |
-| C4 | **water-boost 1.6×** | 源码推的，没实测 |
-| C5 | **`/command` 其余 7 种 action、`/control` 其余 5 种 op**（§3.2） | 只有 `move` 和 `pos`/`order`/`warp` 验过 |
-| C6 | **`docs/FEASIBILITY.md` 与 §十二 的矿脉计数不一致** | 两份文档数字对不上，没重新扫过 |
+| C1 | **WS `hz≥60` 打 87 折**（§16.2/16.4） | **代码已修 + 压测脚本已备**：`WsServer.tick` 对 `hz>=60` 按 tick 对齐、`<60` 用 `nanoTime` 相位保持；待实机跑 `drive/ws-bench.py` |
+| C2 | **累计产量代替瞬时速率**（§15.5#2） | **已做 + 离线通过**：`drive/score.py` 默认切为 `--mode cumulative` 并通过 `drive/test-bots-offline.py` |
+| C3 | **`junction` / `underflow-gate` 交替是否必要** | **已备实机脚本**：`drive/verify-water-boost.py --mode mix`，待 Windows 实机跑对照 |
+| C4 | **water-boost 1.6×** | **已备实机脚本**：`drive/verify-water-boost.py --mode water`，待 Windows 实机跑对照 |
+| C5 | **`/command` 与 `/control` 其余动作/op**（§3.2） | **代码已修 + 实机脚本已备**：`/control` 跨帧缺陷已修，`drive/verify-control-fix.py` 与 `drive/verify-commands-full.py` 待实机执行 |
+| C6 | **`docs/FEASIBILITY.md` 与 §十二 矿脉计数不一致** | **已核对结项**：系未传 `seed=` 时官方 `veins` 每次 `loadMap` 重新铺矿所致（§17.7 已实测），已在 `FEASIBILITY.md` 补口径注记 |
 
 #### D. 明确不在计划内
 
@@ -1975,3 +1975,44 @@ miner_multi  blocks {core:1, drill:1, conveyor:2}  picked (86,23) coal  cmds 3  
 2. **别把「没输」读成「更强」**。这里 3 个种子里 1 个平，而平的那局是策略
    退化成同一个解 —— 换成 10 个种子，平局的比例会直接告诉你这个结构的天花板
    在哪。下次跑基准至少给 8 个种子。
+
+---
+
+### 17.14 集中清债与 API 1.5 落地（2026-12-15）
+
+一次性完成 §17.11 全部未结项的编码与离线测试，并严格区分「已离线验证」与「待 Windows Mindustry 实机编译与验收」（遵守 `LESSONS.md §3.1` 铁律，绝不虚报实机通过）：
+
+#### 已完成并通过离线验证
+
+| 类别 | 交付内容 | 离线验证手段 |
+|---|---|---|
+| **A3 多步基准策略** | `bots/strategy/silicon_line.py`（煤钻 → 燃煤发电 + 共享 `router` → 煤线 + 沙钻 → 硅炉 → 防混料沙线 → 扩产与监控，缺原料自动兜底） | `python3 drive/test-bots-offline.py`（6 阶段全流程 + 兜底通过） |
+| **A4 评估与 League 矩阵** | `drive/arena-eval.py` 新增四维 Pareto 占优、`--rank-by pareto\|gross\|efficiency\|net`、效率零产出保护与 3+ 策略 League 两两矩阵 | `python3 drive/test-bots-offline.py`（覆盖 `--report-only` 四口径） |
+| **C2 累计产量计分** | `drive/score.py` 切为默认 `--mode cumulative`（保留 `--mode rate`），抽取纯函数 `compute_score()` 与 `core_stock_of()` | `python3 drive/test-bots-offline.py` |
+| **B1–B6 / API 1.5** | `AIArena.API_VERSION = "1.5"`；`/map` 输出 `solid`/`passable`（`bots/world.py` 消费）；统一 `teamId`/`teamName`/`viewTeamId`；`/batch` `batchMinArgs()` 单源；去重 `Params.of(ex)`；观察者 `viewTeamOf` 真源统一与换图同步；确认 B4 `/stalls` 已无锁直读 | `python3 drive/offline-checks.py --src`（全部 PASS，0 FAIL） |
+| **§17.12 `/control` 跨帧修复** | `Commander.java` 增加 `controlledUnits` 与 `fireOrders` 持久化（无新增 `.class`，维持 46 class / 50 jar 条目），`Actor.findBuilder` 优先取 `controlledUnitOf(team)`，换图由 `clearMoveOrders()` 清空 | `python3 drive/offline-checks.py --src` |
+| **C1 WS 帧率对齐** | `WsServer.tick()` 对 `hz>=60` 按 tick 对齐、`<60` 用 `System.nanoTime()` 相位保持 | `python3 drive/offline-checks.py --src` |
+| **§2.2 `.msch` 蓝图导入** | `HttpApi.handleBlueprint` 检测 `msch` 魔数后委托 `Schematics.readBase64` 解析放置（`format: "msch/1"`），`Actor.place` 直通引擎原生配置对象 | `python3 drive/offline-checks.py --src` |
+| **§2.1 回放与录像增强** | `Recorder.java` 按状态哈希增量并录制 `builds[].items`；`replay/index.html` 支持分块异步加载、程序化方块图标、物品/满仓提示与悬停详情；`drive/verify-player.js --selftest` 离线自测 | `node drive/verify-player.js --selftest`（220 帧 RLE/items/checkpoint 0 差异） |
+| **C6 文档口径对齐** | `docs/FEASIBILITY.md`、`docs/API.md`、`bots/README.md`、`CHANGELOG.md` 同步更新；`skill/` 保持 0 违规 | `python3 drive/check-boundary.py --selftest && python3 drive/check-boundary.py` |
+
+#### 待在 Windows Mindustry 宿主机上执行的实机编译与验收
+
+当前开发容器无 JDK / `server-release.jar` 与运行中的 Mindustry 服务端，以下实机步骤待回到 Windows 宿主机后按序执行：
+
+```powershell
+# 1. 编译部署 mod（检查 jar 条目数仍为 50）并重启服务器
+$jc = 'C:\dsh\zulu17\zulu17.68.203-ca-jdk17.0.20.1-win_x64\bin\javac.exe'
+$mj = 'C:\dsh\Mindustry-src\server\build\libs\server-release.jar'
+& $jc -encoding UTF-8 -cp $mj -d mod\classes (Get-ChildItem mod\src\aiarena\*.java).FullName
+python drive/offline-checks.py                  # 全量（含 JVM 断言 + jar 50 条目校验）
+
+# 2. 跑回归 + 本批实机验收脚本
+powershell -File stress-test.ps1 -Port 7299 -RunDir C:\dsh\ai-arena\server-run-test
+python drive/verify-control-fix.py              # §17.12 /control enter->move->fire->release
+python drive/verify-commands-full.py            # C5 + B1/B2/B3 + .msch 校验
+python drive/ws-bench.py --hz 20,60 --seconds 5 # C1 + §14.6 WS 帧率实测
+python drive/verify-water-boost.py --mode water # C4 water-boost 1.6x 实测
+python drive/arena-eval.py --map glacier --seeds 1-8 --contenders null,miner,miner_multi,silicon_line
+```
+

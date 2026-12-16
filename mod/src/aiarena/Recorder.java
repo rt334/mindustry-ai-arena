@@ -57,8 +57,12 @@ public final class Recorder {
     private static long bytesWritten = 0;
     private static int lastEventSeq = 0;
 
-    /** 已记录过的方块（key = x*100000+y），用于只写增量。 */
-    private static final arc.struct.IntSet knownBuilds = new arc.struct.IntSet();
+    /**
+     * 已记录过的方块状态哈希（key = x*100000+y -> stateHash）。
+     * 用状态哈希替代原 IntSet：当方块库存（items）、朝向、血量或类型变化时
+     * 会自动重发增量帧，未变化的方块仍然跳过不占体积（TODO §2.1）。
+     */
+    private static final java.util.Map<Integer, Integer> knownBuilds = new java.util.HashMap<>();
     private static boolean buildsPrimed = false;
 
     private Recorder() {}
@@ -168,22 +172,34 @@ public final class Recorder {
         }
         units.append(']');
 
-        // 方块：首次全量，之后只写增量
+        // 方块：首次全量，之后只写新增或状态/库存发生变化的增量
         StringBuilder builds = new StringBuilder("[");
         boolean bf = true;
-        arc.struct.IntSet nowBuilds = new arc.struct.IntSet();
+        java.util.Map<Integer, Integer> nowBuilds = new java.util.HashMap<>();
         for (Snapshot.BuildInfo b : s.builds) {
             int key = b.x * 100000 + b.y;
-            nowBuilds.add(key);
-            if (buildsPrimed && knownBuilds.contains(key)) continue;   // 没变
+            int hash = buildStateHash(b);
+            nowBuilds.put(key, hash);
+            Integer prev = knownBuilds.get(key);
+            if (buildsPrimed && prev != null && prev == hash) continue;   // 没变
             if (!bf) builds.append(',');
             bf = false;
-            builds.append(new Json.Obj()
+            Json.Obj bo = new Json.Obj()
                 .put("x", b.x).put("y", b.y).put("team", b.team)
                 .put("block", b.block).put("health", b.health)
                 // rot 是画传送带流向、炮塔朝向、工厂出口的唯一依据
-                .put("rot", b.rotation)
-                .toString());
+                .put("rot", b.rotation);
+            if (b.items != null && b.items.length > 0 && b.itemAmounts != null) {
+                Json.Obj im = new Json.Obj();
+                int len = Math.min(b.items.length, b.itemAmounts.length);
+                for (int i = 0; i < len; i++) {
+                    if (b.items[i] != null && b.itemAmounts[i] > 0) {
+                        im.put(b.items[i], b.itemAmounts[i]);
+                    }
+                }
+                bo.putRaw("items", im.toString());
+            }
+            builds.append(bo.toString());
         }
         builds.append(']');
 
@@ -193,9 +209,9 @@ public final class Recorder {
         StringBuilder removed = new StringBuilder("[");
         boolean rf = true;
         if (buildsPrimed) {
-            for (arc.struct.IntSet.IntSetIterator it = knownBuilds.iterator(); it.hasNext; ) {
-                int key = it.next();
-                if (nowBuilds.contains(key)) continue;
+            for (Integer keyObj : knownBuilds.keySet()) {
+                int key = keyObj;
+                if (nowBuilds.containsKey(key)) continue;
                 if (!rf) removed.append(',');
                 rf = false;
                 removed.append('[').append(key / 100000).append(',')
@@ -206,7 +222,7 @@ public final class Recorder {
 
         boolean fullBuilds = !buildsPrimed;
         knownBuilds.clear();
-        knownBuilds.addAll(nowBuilds);
+        knownBuilds.putAll(nowBuilds);
         buildsPrimed = true;
 
         writeLine(new Json.Obj()
@@ -218,6 +234,22 @@ public final class Recorder {
             .putRaw("removed", removed.toString())
             .toString());
         snapshotCount++;
+    }
+
+    /** 计算方块在录像中的状态哈希（覆盖类型/队伍/朝向/血量/库存）。 */
+    private static int buildStateHash(Snapshot.BuildInfo b) {
+        int h = b.team;
+        h = 31 * h + (b.block == null ? 0 : b.block.hashCode());
+        h = 31 * h + b.rotation;
+        h = 31 * h + Math.round(b.health);
+        if (b.items != null && b.itemAmounts != null) {
+            int len = Math.min(b.items.length, b.itemAmounts.length);
+            for (int i = 0; i < len; i++) {
+                h = 31 * h + (b.items[i] == null ? 0 : b.items[i].hashCode());
+                h = 31 * h + b.itemAmounts[i];
+            }
+        }
+        return h;
     }
 
     private static void drainEvents() {
