@@ -8,6 +8,7 @@ const { execFile, spawn } = require('node:child_process');
 
 const HOST = '0.0.0.0';
 const PORT = Number(process.env.PORT || 3000);
+const PYTHON_BIN = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const ROOT_DIR = __dirname;
 const REPLAY_DIR = path.resolve(ROOT_DIR, 'replay');
 const SAMPLES_DIR = path.resolve(REPLAY_DIR, 'samples');
@@ -282,7 +283,7 @@ function startLiveMatch(opts) {
     '--stream-hz', String(hz),
   ];
 
-  const child = spawn('python3', args, { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(PYTHON_BIN, args, { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'pipe'] });
   liveSession.proc = child;
   wsBroadcast({ t: 'live:started', config: liveSession.config, viewers: wsClients.size });
 
@@ -459,9 +460,8 @@ function handleApiMatchRun(req, res) {
       '--beta', beta,
       '--seed', String(seed),
       '--seconds', String(seconds),
-      '--json',
     ];
-    execFile('python3', args, { cwd: ROOT_DIR, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(PYTHON_BIN, args, { cwd: ROOT_DIR, timeout: 60000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         sendJson(res, 500, { ok: false, error: (stderr || err.message || 'match failed').slice(0, 400) });
         return;

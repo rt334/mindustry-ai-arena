@@ -534,6 +534,7 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
     <div class="live-bar" style="margin-bottom:20px">
       <span style="font-weight:600;white-space:nowrap">发起真实策略对抗</span>
       <select id="runAlpha" aria-label="Alpha 策略">
+        <option value="surge_macro">Alpha: surge_macro</option>
         <option value="tactical_siege" selected>Alpha: tactical_siege</option>
         <option value="fortress_counter">Alpha: fortress_counter</option>
         <option value="pvp_rush">Alpha: pvp_rush</option>
@@ -545,6 +546,7 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
       <span class="muted">vs</span>
       <select id="runBeta" aria-label="Beta 策略">
         <option value="fortress_counter" selected>Beta: fortress_counter</option>
+        <option value="surge_macro">Beta: surge_macro</option>
         <option value="tactical_siege">Beta: tactical_siege</option>
         <option value="defense_turret">Beta: defense_turret</option>
         <option value="pvp_rush">Beta: pvp_rush</option>
@@ -698,6 +700,7 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
 
     <div class="live-bar">
       <select id="liveAlpha" aria-label="Alpha 队策略">
+        <option value="surge_macro">Alpha · 巨浪工业发育大师 (surge_macro)</option>
         <option value="tactical_siege" selected>Alpha · 多兵种攻城指挥官 (tactical_siege)</option>
         <option value="fortress_counter">Alpha · 纵深要塞反击大师 (fortress_counter)</option>
         <option value="pvp_rush">Alpha · 地面快攻派 (pvp_rush)</option>
@@ -706,6 +709,7 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
       <span class="muted">VS</span>
       <select id="liveBeta" aria-label="Beta 队策略">
         <option value="fortress_counter" selected>Beta · 纵深要塞反击大师 (fortress_counter)</option>
+        <option value="surge_macro">Beta · 巨浪工业发育大师 (surge_macro)</option>
         <option value="tactical_siege">Beta · 多兵种攻城指挥官 (tactical_siege)</option>
         <option value="defense_turret">Beta · 炮塔固守派 (defense_turret)</option>
         <option value="pvp_rush">Beta · 地面快攻派 (pvp_rush)</option>
@@ -1186,9 +1190,10 @@ function decodeRLE(arr, w, h) {
 
 const BLOCK_SIZE_HINT = {
   'core-shard': 3, 'core-foundation': 4, 'core-nucleus': 5,
-  'ground-factory': 3, 'mechanical-drill': 2, 'pneumatic-drill': 2,
-  'silicon-smelter': 2, 'graphite-press': 2,
+  'ground-factory': 3, 'mechanical-drill': 2, 'pneumatic-drill': 2, 'laser-drill': 3,
+  'silicon-smelter': 2, 'graphite-press': 2, 'surge-smelter': 3,
   'salvo': 2, 'copper-wall-large': 2, 'distributor': 2,
+  'titanium-conveyor': 1, 'unloader': 1,
 };
 
 function drawBlockIcon(ctx, b, nm, s, x, y, wPx) {
@@ -1204,12 +1209,31 @@ function drawBlockIcon(ctx, b, nm, s, x, y, wPx) {
     ctx.lineTo(cx, y + wPx * 0.78); ctx.lineTo(x + wPx * 0.22, cy);
     ctx.closePath();
     ctx.stroke();
+  } else if (nm === 'titanium-conveyor') {
+    ctx.strokeStyle = '#38bdf8CC';
+    ctx.lineWidth = Math.max(1, s * 0.14);
+    ctx.strokeRect(x + wPx * 0.12, y + wPx * 0.12, wPx * 0.76, wPx * 0.76);
+  } else if (nm === 'unloader') {
+    ctx.fillStyle = '#070c14AA';
+    ctx.fillRect(x + wPx * 0.16, y + wPx * 0.16, wPx * 0.68, wPx * 0.68);
+    ctx.fillStyle = ITEM_COLORS[b.config] || '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(cx, y + wPx * 0.24); ctx.lineTo(x + wPx * 0.76, cy);
+    ctx.lineTo(cx, y + wPx * 0.76); ctx.lineTo(x + wPx * 0.24, cy);
+    ctx.closePath();
+    ctx.fill();
   } else if (nm.includes('drill')) {
     if (nm === 'pneumatic-drill') ctx.strokeStyle = '#7dd3fc';
+    else if (nm === 'laser-drill') ctx.strokeStyle = '#f472b6';
     ctx.beginPath();
     ctx.moveTo(x + wPx * 0.2, y + wPx * 0.2); ctx.lineTo(x + wPx * 0.8, y + wPx * 0.8);
     ctx.moveTo(x + wPx * 0.8, y + wPx * 0.2); ctx.lineTo(x + wPx * 0.2, y + wPx * 0.8);
     ctx.stroke();
+    if (nm === 'laser-drill') {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = Math.max(1.2, s * 0.12);
+      ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.24, 0, Math.PI * 2); ctx.stroke();
+    }
   } else if (nm.includes('mender')) {
     ctx.strokeStyle = '#4ade80';
     ctx.lineWidth = Math.max(1.5, s * 0.16);
@@ -1250,6 +1274,18 @@ function drawBlockIcon(ctx, b, nm, s, x, y, wPx) {
     if (nm === 'salvo') {
       ctx.beginPath(); ctx.arc(cx, cy, wPx * 0.15, 0, Math.PI * 2); ctx.stroke();
     }
+  } else if (nm === 'surge-smelter') {
+    ctx.fillStyle = '#070c1499';
+    ctx.fillRect(x + wPx * 0.15, y + wPx * 0.15, wPx * 0.7, wPx * 0.7);
+    ctx.strokeStyle = '#f3e979';
+    ctx.lineWidth = Math.max(1.5, s * 0.15);
+    ctx.strokeRect(x + wPx * 0.18, y + wPx * 0.18, wPx * 0.64, wPx * 0.64);
+    ctx.fillStyle = '#f3e979';
+    ctx.beginPath();
+    ctx.moveTo(cx, y + wPx * 0.28); ctx.lineTo(x + wPx * 0.72, cy);
+    ctx.lineTo(cx, y + wPx * 0.72); ctx.lineTo(x + wPx * 0.28, cy);
+    ctx.closePath();
+    ctx.fill();
   } else if (nm.includes('smelter') || nm.includes('press') || nm.includes('kiln') || nm.includes('factory')) {
     ctx.fillStyle = '#070c1488';
     ctx.fillRect(x + wPx * 0.2, y + wPx * 0.2, wPx * 0.6, wPx * 0.6);
@@ -1319,7 +1355,7 @@ function renderMapScene(ctx, canvas, mapObj, bldgIterable, unitsList, opts) {
     for (let y = 0; y <= mapObj.h; y += 8) { ctx.beginPath(); ctx.moveTo(0, y * s); ctx.lineTo(canvas.width, y * s); ctx.stroke(); }
   }
 
-  const POWER_NEED = new Set(['silicon-smelter', 'ground-factory', 'arc', 'mender']);
+  const POWER_NEED = new Set(['silicon-smelter', 'surge-smelter', 'laser-drill', 'ground-factory', 'arc', 'mender']);
 
   for (const b of bldgIterable) {
     const nm = b.block || '';
@@ -1352,8 +1388,8 @@ function renderMapScene(ctx, canvas, mapObj, bldgIterable, unitsList, opts) {
       ctx.closePath();
       ctx.fill();
     }
-    // 传送带 / 路由器 / 交叉器上流动的真实物料彩点
-    if (s >= 4 && (nm === 'conveyor' || nm === 'router' || nm === 'junction' || nm === 'distributor') && b.items) {
+    // 传送带 / 钛传送带 / 路由器 / 交叉器 / 卸货器上流动的真实物料彩点
+    if (s >= 4 && (nm === 'conveyor' || nm === 'titanium-conveyor' || nm === 'router' || nm === 'junction' || nm === 'distributor' || nm === 'unloader') && b.items) {
       const itKeys = Object.keys(b.items).filter(k => Number(b.items[k] || 0) > 0);
       if (itKeys.length) {
         const itKey = itKeys[0];
@@ -2341,8 +2377,8 @@ liveCv.addEventListener('mousemove', e => {
     const sz = Math.max(1, Number(b.size || BLOCK_SIZE_HINT[b.block] || 1));
     const o = Math.floor((sz - 1) / 2);
     if (tx >= b.x - o && tx < b.x - o + sz && ty >= b.y - o && ty < b.y - o + sz) {
-      const cfg = b.config ? ` → 生产 ${b.config}` : '';
-      const pwr = ['silicon-smelter','ground-factory','combustion-generator','solar-panel','power-node','arc','mender'].includes(b.block)
+      const cfg = b.config ? (b.block === 'unloader' ? ` → 卸货 ${b.config}` : ` → 生产 ${b.config}`) : '';
+      const pwr = ['silicon-smelter','surge-smelter','laser-drill','ground-factory','combustion-generator','solar-panel','power-node','arc','mender'].includes(b.block)
         ? (b.powered ? ' · 已通电' : ' · 未通电') : '';
       lines.push(`建筑: ${b.block}${cfg} (T${b.team}) HP ${Math.round(b.health || 0)}/${Math.round(b.maxHealth || 0)}${pwr}`);
       if (b.items && Object.keys(b.items).length > 0) {
@@ -2948,7 +2984,10 @@ cv.addEventListener('mousemove', e => {
   const b = buildings.get(tx * 100000 + ty);
   if (b) {
     const dir = ['东','南','西','北'][b.rot & 3] || '?';
-    lines.push(`建筑: ${b.block} (T${b.team}) HP ${Math.round(b.health || 0)} 朝向 ${dir}`);
+    const cfg = b.config ? (b.block === 'unloader' ? ` → 卸货 ${b.config}` : ` → 生产 ${b.config}`) : '';
+    const pwr = ['silicon-smelter','surge-smelter','laser-drill','ground-factory','combustion-generator','solar-panel','power-node','arc','mender'].includes(b.block)
+      ? (b.powered != null ? (b.powered ? ' · 已通电' : ' · 未通电') : '') : '';
+    lines.push(`建筑: ${b.block}${cfg} (T${b.team}) HP ${Math.round(b.health || 0)} 朝向 ${dir}${pwr}`);
     if (b.items && Object.keys(b.items).length > 0) {
       const itStr = Object.entries(b.items).map(([k, v]) => `${k}:${v}`).join('  ');
       lines.push(`库存: ${itStr}`);
