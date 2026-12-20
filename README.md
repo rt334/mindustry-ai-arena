@@ -386,7 +386,7 @@ jar cf ai-observer.jar -C classes . && jar uf ai-observer.jar observer/mod.hjson
 
 ## 许可
 
-MIT
+[MIT + No Claude License (MITNC-1.0)](LICENSE)
 
 
 ---
